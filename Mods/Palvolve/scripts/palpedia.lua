@@ -4,19 +4,26 @@
 -- reads the tree through the evolution module's species describe API and
 -- paints text labels; no game state is ever written.
 --
--- Surface (from the build-matched SDK headers):
---   UPalUIPaldex               the Paldex screen's native base - the
---                              FindAllOf render target (one overlay holding
---                              the entry list + the detail card)
---   PalUIPaldex:CreateDisplayInfo        native OPEN/refresh trigger; after
---                              it runs, self carries the whole entry table
---   PalUIPaldex:GetFilteredDisplayInfoArray  list rebuild (filter/sort)
+-- Rendering is a SCREEN-SPACE OVERLAY (label widgets AddToViewport'd at a
+-- config position), deliberately independent of the Paldex's internal
+-- widget tree: the live page has no reachable CanvasPanel (proven by the
+-- devMode diagnostics), and any tree-attachment heuristic breaks with the
+-- next layout patch. The labels show only while the Paldex is on screen.
+--
+-- Surface (SDK headers + live-session diagnostics):
+--   PalUIPaldex:CreateDisplayInfo        native OPEN trigger; the post-hook
+--                                        self IS the live page - stored and
+--                                        reused (the proven radial pattern),
+--                                        so watch ticks never scan objects
+--   PalUIPaldex:GetFilteredDisplayInfoArray  list rebuild; re-arms the watch
 --   PalHUDService.TransientData.LastOpenedPaldexCharacter
---                              the selected species as a plain CharacterID
---                              FName - there is NO native per-selection
---                              function, so a short poll runs ONLY while
---                              the Paldex is on screen and re-renders when
---                              this breadcrumb changes
+--                                        the selected species (plain
+--                                        CharacterID FName; live-verified) -
+--                                        polled at 300ms ONLY while the page
+--                                        is on screen
+--   IsInViewport() is FALSE for this page even on screen (it is a CHILD of
+--   the main menu, not a viewport top-level) - IsVisible() is the usable
+--   on-screen signal; both are accepted.
 local Config = require("config")
 local Role = require("role")
 local I18n = require("i18n")
@@ -28,11 +35,13 @@ local CONTENT_WBP = "/Game/Pal/Blueprint/UI/PlayerRadialMenu/WBP_PlayerRadialMen
 
 local api = nil          -- { describeSpecies = fn(idString) -> lines[] or nil }
 local disabled = false   -- fail-closed latch
-local pageRef = nil      -- the Paldex instance our labels belong to
-local labels = {}
-local censusDone = false
+local pageRef = nil      -- live Paldex widget, captured from the open hook
+local hudRef = nil       -- PalHUDService, found once and cached
+local labels = {}        -- overlay label widgets, index -> widget
 local lastShownId = nil
-local watching = false   -- selection poll runs only while the Paldex lives
+local watching = false
+local watchGen = 0
+local censusDone = false
 
 local function Log(msg)
     print(string.format("[Palvolve] %s\n", msg))
@@ -82,63 +91,23 @@ local function makeLabel(owner, text)
     return widget
 end
 
-local countLogged = false
-local function findPage()
-    local onScreen, lastValid, total = nil, nil, 0
-    pcall(function()
-        for _, w in ipairs(FindAllOf("PalUIPaldex") or {}) do
-            if w and w:IsValid() then
-                total = total + 1
-                lastValid = w
-                -- the Palpedia is a CHILD of the main menu, never a viewport
-                -- top-level: IsInViewport() is false even while it is on
-                -- screen (proven by the gen-1 diagnostic). The widget's own
-                -- visibility flag is the usable on-screen signal.
-                local vp = false
-                pcall(function() vp = w:IsInViewport() == true end)
-                if not vp then
-                    pcall(function() vp = w:IsVisible() == true end)
-                end
-                if vp then onScreen = w end
-            end
-        end
-    end)
-    if Config.devMode and not countLogged then
-        countLogged = true
-        Log(string.format("[palpedia] findPage: %d PalUIPaldex instance(s), onScreen=%s",
-            total, tostring(onScreen ~= nil)))
+local function hideLabels()
+    for _, w in ipairs(labels) do
+        pcall(function() if w:IsValid() then w:SetVisibility(1) end end) -- Collapsed
     end
-    return onScreen or lastValid
 end
 
-local function isCanvas(w)
-    local ok, full = pcall(function() return w:GetClass():GetFullName() end)
-    return ok and type(full) == "string" and full:find("CanvasPanel", 1, true) ~= nil
+local function dropLabels()
+    for _, w in ipairs(labels) do
+        pcall(function()
+            if w:IsValid() then w:RemoveFromParent() end
+        end)
+    end
+    labels = {}
 end
 
-local function findCanvas(page)
-    local canvas = nil
-    pcall(function()
-        local root = page:GetRootWidget()
-        if not (root and root:IsValid()) then return end
-        if isCanvas(root) then
-            canvas = root
-            return
-        end
-        local n = 0
-        pcall(function() n = root:GetChildrenCount() end)
-        for i = 0, (n or 0) - 1 do
-            local child = nil
-            pcall(function() child = root:GetChildAt(i) end)
-            if child and child:IsValid() and isCanvas(child) then
-                canvas = child
-                return
-            end
-        end
-    end)
-    return canvas
-end
-
+-- devMode: one-time dump of the page's top-level structure (reference for
+-- any future native-anchored layout work)
 local function census(page)
     if censusDone or not Config.devMode then return end
     censusDone = true
@@ -160,26 +129,17 @@ local function census(page)
 end
 
 -- returns true when the block was painted or legitimately blanked; false
--- on a transient soft skip (page race, canvas miss, label class not yet
--- loaded) so the watch retries instead of committing its dedup key
-local function render(id)
+-- on a transient soft skip (label class not yet loaded) so the watch
+-- retries later without committing its dedup key
+local function render(page, id)
     if disabled then return false end
     local lines = nil
     if id and id ~= "" and id ~= "None" then
         pcall(function() lines = api.describeSpecies(id) end)
     end
-    local page = findPage()
-    if not page then return false end
-    if page ~= pageRef then
-        labels = {}
-        pageRef = page
-    end
-    census(page)
     if not lines or #lines == 0 then
-        for _, w in ipairs(labels) do
-            pcall(function() if w:IsValid() then setLabelText(w, " ") end end)
-        end
-        return true -- legitimate blank: species has no configured pairs
+        hideLabels()
+        return true -- legitimate blank: no configured pairs for this id
     end
     table.insert(lines, 1, I18n.msg("statusEvolveHeader"))
     local c = cfg()
@@ -187,13 +147,8 @@ local function render(id)
     local x = tonumber(c.x) or 1180
     local y = tonumber(c.y) or 300
     local lineH = tonumber(c.lineHeight) or 26
-    local canvas = findCanvas(page)
-    if not canvas then
-        if Config.devMode then
-            Log("[palpedia] no canvas panel reachable on this page - skipped")
-        end
-        return false
-    end
+    -- the label class loads with its asset (radial wheel); not-loaded is
+    -- transient - skip this render and retry rather than latch disabled
     local needCreate = false
     for i = 1, math.min(#lines, maxLines) do
         local w = labels[i]
@@ -203,8 +158,6 @@ local function render(id)
         end
     end
     if needCreate then
-        -- the label class loads with its asset (radial wheel); not-loaded
-        -- is transient, so skip and retry rather than latch disabled
         local clsReady = false
         pcall(function()
             local cls = StaticFindObject(CONTENT_WBP)
@@ -216,7 +169,10 @@ local function render(id)
         local w = labels[i]
         if w and w:IsValid() then
             setLabelText(w, lines[i])
-            pcall(function() w:SetVisibility(4) end)
+            pcall(function()
+                w:SetPositionInViewport({ X = x, Y = y + (i - 1) * lineH }, true)
+                w:SetVisibility(4) -- SelfHitTestInvisible: never eats clicks
+            end)
         else
             w = makeLabel(page, lines[i])
             if not w then
@@ -225,41 +181,43 @@ local function render(id)
                 return false
             end
             local placed = pcall(function()
-                canvas:AddChildToCanvas(w)
-                local lib = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
-                local slot = lib:SlotAsCanvasSlot(w)
-                slot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 0, Y = 0 } })
-                slot:SetAlignment({ X = 0, Y = 0 })
-                slot:SetAutoSize(true)
-                slot:SetPosition({ X = x, Y = y + (i - 1) * lineH })
-                w:SetVisibility(4) -- SelfHitTestInvisible: never eats clicks
+                w:AddToViewport(120) -- above the menu stack
+                w:SetPositionInViewport({ X = x, Y = y + (i - 1) * lineH }, true)
+                w:SetVisibility(4)
             end)
             if not placed then
                 disabled = true
-                Log("[palpedia] label placement failed - evolution info disabled this session")
+                Log("[palpedia] overlay placement failed - evolution info disabled this session")
                 return false
             end
             labels[i] = w
         end
     end
+    -- surplus labels from a previous, longer readout
     for i = #lines + 1, #labels do
         if labels[i] then
             pcall(function()
-                if labels[i]:IsValid() then setLabelText(labels[i], " ") end
+                if labels[i]:IsValid() then labels[i]:SetVisibility(1) end
             end)
         end
     end
     return true
 end
 
--- current selection from the HUD service breadcrumb (plain CharacterID)
+-- current selection from the HUD service breadcrumb (plain CharacterID);
+-- the service ref is cached - no per-tick FindFirstOf scans
 local lastLoggedId = nil
 local function selectedSpecies()
+    local ok = false
+    pcall(function() ok = hudRef and hudRef:IsValid() end)
+    if not ok then
+        hudRef = nil
+        pcall(function() hudRef = FindFirstOf("PalHUDService") end)
+    end
     local id = nil
     pcall(function()
-        local hud = FindFirstOf("PalHUDService")
-        if hud and hud:IsValid() then
-            id = hud.TransientData.LastOpenedPaldexCharacter:ToString()
+        if hudRef and hudRef:IsValid() then
+            id = hudRef.TransientData.LastOpenedPaldexCharacter:ToString()
         end
     end)
     if Config.devMode and id ~= lastLoggedId then
@@ -269,12 +227,11 @@ local function selectedSpecies()
     return id
 end
 
--- selection watch: runs ONLY while a Paldex instance is alive on screen
--- (armed by the open hook, exits the moment the page goes away), so the
--- idle cost outside the Palpedia is zero. Generation token: a rapid
--- close-and-reopen inside one poll gap must never revive the OLD loop
--- (its exit read would otherwise see the re-armed flag and stack loops).
-local watchGen = 0
+-- selection watch: 300ms ticks ONLY while the stored page is on screen.
+-- Each tick costs a few UFunction calls on cached refs - no object scans,
+-- no logging, no tree walks (the previous per-tick FindAllOf retry loop
+-- was a measurable stutter). Generation token: a rapid close-and-reopen
+-- must never revive a stale loop.
 local function armWatch()
     if watching or disabled then return end
     watching = true
@@ -290,35 +247,39 @@ local function armWatch()
         end
         ExecuteInGameThread(function()
             if disabled or watchGen ~= myGen or not watching then return end
-            local page = findPage()
+            local page = pageRef
             local alive = false
             if page then
-                -- child-of-menu widget: IsInViewport() lies (see findPage);
-                -- own visibility flag keeps the watch alive while the tab
-                -- shows, and ends it when the menu hides or destroys it
-                pcall(function() alive = page:IsInViewport() == true end)
-                if not alive then
-                    pcall(function() alive = page:IsVisible() == true end)
-                end
+                pcall(function()
+                    alive = page:IsValid()
+                        and ((page:IsInViewport() == true) or (page:IsVisible() == true))
+                end)
             end
             if not alive then
                 if Config.devMode then
-                    Log(string.format("[palpedia] watch gen %d ending (page %s)",
-                        myGen, page and "off-screen" or "gone"))
+                    Log(string.format("[palpedia] watch gen %d ending (page hidden/gone)", myGen))
                 end
                 watching = false
                 lastShownId = nil
+                hideLabels()
                 return
+            end
+            census(page)
+            -- a list rebuild can kill our labels: force a repaint if so
+            if lastShownId then
+                local w = labels[1]
+                local wOk = false
+                pcall(function() wOk = w and w:IsValid() end)
+                if not wOk then lastShownId = nil end
             end
             local id = selectedSpecies()
             if id and id ~= "" and id ~= "None" and id ~= lastShownId then
-                -- commit the dedup key only when render actually painted or
-                -- legitimately blanked: soft skips retry next tick. A stale
-                -- breadcrumb from a previous visit may paint once over the
-                -- list view - cosmetic, self-corrects on first navigation.
-                local ok, done = pcall(render, id)
+                -- commit the dedup key only when render painted or
+                -- legitimately blanked; soft skips retry on later ticks
+                local ok, done = pcall(render, page, id)
                 if not ok then
                     disabled = true
+                    hideLabels()
                     Log("[palpedia] render FAIL (disabled this session): " .. tostring(done))
                 elseif done then
                     lastShownId = id
@@ -335,26 +296,34 @@ function Palpedia.init(evolutionApi)
     if Role.isDedicated() then return end
 
     local registered = 0
-
-    -- OPEN/refresh: after CreateDisplayInfo the page and its entry table
-    -- are settled; self IS the live page, no find race
     local openLogged, filterLogged = false, false
+
+    -- OPEN/refresh: the post-hook self IS the live page; store it so the
+    -- watch never has to search for it (radialmenu's proven menuRef pattern)
     if pcall(function()
         RegisterHook("/Script/Pal.PalUIPaldex:CreateDisplayInfo",
             function() end,
             function(self)
                 pcall(function()
+                    local page = self:get()
+                    if not (page and page:IsValid()) then return end
                     if Config.devMode and not openLogged then
                         openLogged = true
                         Log("[palpedia] CreateDisplayInfo fired")
                     end
-                    lastShownId = nil -- force a re-render for the new page
+                    if page ~= pageRef then
+                        dropLabels() -- labels belong to the viewport, but a
+                                     -- fresh page means a fresh session: rebuild
+                        pageRef = page
+                    end
+                    lastShownId = nil
                     armWatch()
                 end)
             end)
     end) then registered = registered + 1 end
 
-    -- list rebuild (filter/sort changes) may reconstruct the detail card
+    -- list rebuild (filter/sort): can fire liberally (BlueprintPure), so it
+    -- only re-arms the watch - never resets state per fire
     if pcall(function()
         RegisterHook("/Script/Pal.PalUIPaldex:GetFilteredDisplayInfoArray",
             function() end,
@@ -364,7 +333,6 @@ function Palpedia.init(evolutionApi)
                         filterLogged = true
                         Log("[palpedia] GetFilteredDisplayInfoArray fired")
                     end
-                    lastShownId = nil
                     armWatch()
                 end)
             end)
