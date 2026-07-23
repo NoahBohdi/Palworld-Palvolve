@@ -3,6 +3,12 @@
 -- "adaptation" (element variant). stone: "evolution" | "adaptation" - item costs
 -- only apply while requireStone is true.
 --
+-- Optional per-pair field `free = true`: THAT pair costs nothing at all (no
+-- stone, no materials) regardless of the global switches, so a tree can mix
+-- level-only evolutions with costed ones. Free pairs are exactly the ones
+-- auto-evolve fires on its own; costed pairs always keep the prompt flows.
+-- Example: { from = "Penguin", to = "CaptainPenguin", minLevel = 20, free = true },
+--
 -- Optional per-pair field `conditions = { "night", "knowsMove:Dragon", ... }`:
 -- every listed condition must hold at evolve time (AND). An either/or split is
 -- two pairs with the same from/to and different conditions - the gates try all
@@ -23,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.4.0",
+    modVersion = "1.4.1",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -138,6 +144,29 @@ local Config = {
                                -- never overlap the previous reveal (failed
                                -- attempts additionally back off exponentially)
     },
+
+    -- Evolution info on the pal status page: the detail overlay (a pal's
+    -- stats screen) lists what the pal can evolve into and what each target
+    -- needs - level, conditions, and stone/materials at its current level
+    -- (free pairs simply show their level). Placement is in design-
+    -- resolution pixels from the page's top-left; nudge x/y if a game
+    -- update or another mod moves the layout. Purely cosmetic and fails
+    -- closed: any structural surprise collapses the block for the session.
+    statusEvolutions = {
+        enabled = true,
+        x = 96,          -- left edge of the block
+        y = 620,         -- top edge of the block
+        lineHeight = 26, -- vertical spacing per line
+        maxLines = 8,    -- header + up to 7 targets
+    },
+
+    -- Withdrawing (recalling) your pal during the dissolve cancels the
+    -- evolution: any stone/materials already taken are refunded, and
+    -- auto-evolve leaves that pal alone until its next level-up (manual
+    -- F2/radial evolution stays available immediately). Single player and
+    -- co-op host only - on a dedicated server the species swap commits
+    -- before a recall could ever land.
+    withdrawCancels = true,
 
     -- Multiplayer request channel (host-side limits per requesting player)
     net = {
@@ -1625,6 +1654,7 @@ if user then
                 p.minLevel = tonumber(p.minLevel) or 1
                 p.stone = p.stone or (p.category == "adaptation" and "adaptation" or "evolution")
                 if p.enabled == nil then p.enabled = true end
+                if p.free ~= nil then p.free = p.free == true end
                 if p.conditions ~= nil then
                     -- unknown ids are dropped (fail open: a config written for
                     -- a newer vocabulary must not brick this pair entirely);
@@ -1649,6 +1679,19 @@ if user then
     end
     if user.requireStone ~= nil then
         Config.requireStone = user.requireStone == true
+    end
+    if user.withdrawCancels ~= nil then
+        Config.withdrawCancels = user.withdrawCancels == true
+    end
+    if type(user.statusEvolutions) == "table" then
+        if user.statusEvolutions.enabled ~= nil then
+            Config.statusEvolutions.enabled = user.statusEvolutions.enabled == true
+        end
+        for _, k in ipairs({ "x", "y", "lineHeight", "maxLines" }) do
+            if user.statusEvolutions[k] ~= nil then
+                Config.statusEvolutions[k] = user.statusEvolutions[k]
+            end
+        end
     end
     if type(user.costs) == "table" then
         for _, k in ipairs({ "enabled", "slots", "minRate", "countScale", "maxCount" }) do

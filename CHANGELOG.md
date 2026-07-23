@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-07-23 (community build, with the author's permission)
+
+### Added
+
+- Evolutions on the status page (`statusEvolutions` in `scripts\config.lua`, on by default): a Pal's detail screen now lists what it can evolve into and what each target needs - level, conditions, and the stone/materials priced at its current level. Either/or branches collapse into one line, exactly like the radial menu. The block is purely cosmetic and fails closed: if a game update rearranges the page, it disappears rather than breaking anything, and its position is adjustable (`x`/`y`) since the page layout lives inside the game's packed assets.
+- Withdraw to cancel (`withdrawCancels`, on by default): recalling your Pal while the transformation is still dissolving now cancels the evolution - any stone or materials already taken are refunded in full, and auto-evolve leaves that Pal alone until its next level-up (manual F2/radial evolution stays available immediately). Previously a mid-dissolve recall was misread as the sequence's own teardown and the evolution went through anyway. Single player and co-op host; on a dedicated server the swap commits before a recall could land.
+- Per-pair free evolutions (`free = true` on any pair in the map or your `config_user.lua`): mark individual evolutions as costing nothing - no stone, no materials - while the rest of the tree keeps its price. Free pairs are exactly the ones auto-evolve triggers on its own; costed pairs always keep the prompt. This makes mixed trees possible: `{ from = "Penguin", to = "CaptainPenguin", minLevel = 20, free = true }` evolves on level alone, while a stone-gated pair next to it still asks for its Evolution Stone. (The global `requireStone = false` free mode still exists and now reads as "every pair is free".)
+
+### Notes
+
+- The status-page block's header is English-only for now ("Evolves into:"); Pal names, conditions and requirements follow your game language as usual.
+
 ## [1.4.0] - 2026-07-23 (community build, with the author's permission)
 
 ### Added

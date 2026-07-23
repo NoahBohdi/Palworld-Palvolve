@@ -68,6 +68,18 @@ if Evolution and not Role.isDedicated() then
     end
 end
 
+-- Status page evolutions (targets + requirements on the pal detail overlay)
+if Evolution and not Role.isDedicated() then
+    local okStatus, errStatus = pcall(function()
+        require("statuspage").init({
+            describe = Evolution.describeEvolutionsFor,
+        })
+    end)
+    if not okStatus then
+        Log("status page integration failed to load: " .. tostring(errStatus))
+    end
+end
+
 -- Egg filter (config-gated inside)
 local okEgg, errEgg = pcall(function()
     require("eggfilter").init()

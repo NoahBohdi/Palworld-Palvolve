@@ -606,6 +606,11 @@ local lastRemotePair = nil
 -- seconds so an invisible auto-send can never eat the per-sender net rate
 -- budget out from under the player's own pick
 local lastManualActionAt = 0
+
+-- withdraw-to-cancel snooze: individualKey -> the level the pal had when
+-- the player pulled it out of a running evolution. Auto-evolve skips the
+-- pal until it levels PAST that; manual paths are never gated by this.
+local autoSnooze = {}
 -- Global sequence lock: never two evolutions in parallel. A watchdog aborts a
 -- stuck sequence once its per-run budget (derived from the configured phase
 -- timings) has elapsed, in case an error path ever leaks the lock.
@@ -737,6 +742,10 @@ local function performEvolution(p)
     local function stopProtection(restore)
         if prot then prot.stop(restore) end
     end
+
+    -- true while the dissolve staging runs and our own teardown has not
+    -- started; the withdraw-to-cancel watch below lives on this flag
+    local dissolvePhase = true
 
     -- Capture starting state (diagnostics + snapshot data + in-place staging)
     local level, nickname = 0, ""
@@ -923,6 +932,53 @@ local function performEvolution(p)
         pcall(function() fx.onDissolve(ctx) end)
     end
     playFanfare(actor)
+
+    -- Withdraw-to-cancel (Config.withdrawCancels): during the dissolve the
+    -- pal is still the summoned otomo. If it stops being summoned BEFORE
+    -- our own teardown begins, the PLAYER recalled it - treat that as a
+    -- cancel gesture: finishAbort refunds the untaken evolution's cost
+    -- exactly (the swap has not committed), and auto-evolve snoozes this
+    -- individual until its next level-up. Headless has no such window (the
+    -- swap commits immediately there), and the teardown timer below closes
+    -- the watch by flipping dissolvePhase first thing on the game thread.
+    if not headless and Config.withdrawCancels ~= false then
+        LoopAsync(200, function()
+            if seq.done or not dissolvePhase then return true end
+            ExecuteInGameThread(function()
+                if seq.done or not dissolvePhase then return end
+                -- inline handle check: handlesAlive() is declared further
+                -- down and would resolve as a nil GLOBAL from this closure
+                if not (mgr and mgr:IsValid() and holder and holder:IsValid()) then
+                    return -- world teardown owns this exit
+                end
+                local cur = nil
+                pcall(function() cur = holder:TryGetSpawnedOtomo() end)
+                if cur and cur:IsValid() then
+                    -- still summoned - but only OUR pal counts: a lightning
+                    -- withdraw-and-summon-another must also read as cancel
+                    local same = false
+                    pcall(function()
+                        local cp = paramOf(cur)
+                        same = (cp and cp:IsValid() and individualKey(cp) == key) == true
+                    end)
+                    if same then return end
+                end
+                dissolvePhase = false
+                Log("Evolution cancelled: pal withdrawn during the dissolve")
+                autoSnooze[key] = level
+                -- mirror the despawn-exhausted abort's restore: a recalled
+                -- actor is POOLED and must never re-summon frozen/ghosted
+                pcall(function()
+                    if actor:IsValid() then actor:SetActorEnableCollision(true) end
+                end)
+                setFrozen(actor, false)
+                Role.chat(playerCtx, I18n.msg(txn
+                    and "cancelWithdrawnRefunded" or "cancelWithdrawn"))
+                finishAbort()
+            end)
+            return seq.done or not dissolvePhase
+        end)
+    end
 
     -- Teardown with per-strategy despawn verification. The direct manager
     -- teardown destroys the actor without the holder recall action (whose
@@ -1630,6 +1686,9 @@ local function performEvolution(p)
     -- ("Ref was not function"), killing every deferred callback of the mod
     LoopAsync(dissolveMs, function()
         ExecuteInGameThread(function()
+            -- from here the despawn is OURS - the withdraw watch must stop
+            -- reading absence as a player recall (same-thread, race-free)
+            dissolvePhase = false
             if seq.done then return end
             -- the world can be gone by now: this fires a full dissolve after it
             -- was armed, which is ample time to hit ESC and leave
@@ -2250,6 +2309,13 @@ local function autoEvolveTick()
         findEligibleFor(playerCtx, true)
     if not actor then return end
     local key = individualKey(param)
+    -- withdraw-to-cancel snooze: the player pulled this pal out of an
+    -- evolution at this level - hands off until it levels past that
+    local snoozedLvl = autoSnooze[key]
+    if snoozedLvl then
+        if level <= snoozedLvl then return end
+        autoSnooze[key] = nil
+    end
     local now = os.clock()
     local cd = math.max(1, tonumber(cfg.cooldownSeconds) or 30)
     -- per-individual spacing with backoff: if the species has NOT changed
@@ -2869,6 +2935,63 @@ function Evolution.rollbackLast(playerCtx)
         say(string.format("Rollback %s -> %s: no matching pal found (snapshot kept; bring the pal nearby and retry)",
             palDisplayName(last.to), palDisplayName(last.from)))
     end
+end
+
+-- Localized readout of a pal's configured evolutions for UI surfaces
+-- (statuspage.lua): one line per target, either/or variants collapsed the
+-- same way the radial submenu does. Pure read - no gates are evaluated;
+-- requirements render as text, with costs priced at the pal's current
+-- level (material prices are level-banded).
+function Evolution.describeEvolutionsFor(param)
+    if not (param and param:IsValid()) then return nil end
+    local okAll, result = pcall(function()
+        local id, isAlpha = baseCharacterId(param:GetCharacterID():ToString())
+        local pairList = Config.findPairs(id)
+        if not pairList or #pairList == 0 then return nil end
+        local level = 0
+        pcall(function() level = param:GetLevel() end)
+        -- the same world context listOptions uses: cost resolution must
+        -- never write a weaker-context (fallback-stone) guess into the
+        -- shared price cache that the charging path reads later
+        local worldCtx = nil
+        pcall(function() worldCtx = findHolderFor(Role.localPlayerCtx(), nil) end)
+        worldCtx = worldCtx or param
+        local order, byTarget = {}, {}
+        for _, pair in ipairs(pairList) do
+            -- floored: minLevel is config-derived and %d throws on floats
+            local minLv = math.floor(tonumber(pair.minLevel) or 1)
+            local entry
+            if isAlpha and not swapTargetId(pair, true) then
+                entry = string.format("Lv %d (no Alpha form)", minLv)
+            else
+                local reqs = { string.format("Lv %d", minLv) }
+                local condText = Conditions.describe(pair)
+                if condText then table.insert(reqs, condText) end
+                pcall(function()
+                    local costList = Costs.resolve(pair, level, worldCtx)
+                    if #costList > 0 then
+                        table.insert(reqs, Costs.describe(costList))
+                    end
+                end)
+                entry = table.concat(reqs, ", ")
+            end
+            local bucket = byTarget[pair.to]
+            if bucket then
+                table.insert(bucket, entry)
+            else
+                byTarget[pair.to] = { entry }
+                table.insert(order, pair.to)
+            end
+        end
+        local lines = {}
+        for _, to in ipairs(order) do
+            table.insert(lines, string.format("%s: %s",
+                palDisplayName(to), table.concat(byTarget[to], I18n.msg("orJoiner"))))
+        end
+        return lines
+    end)
+    if okAll then return result end
+    return nil
 end
 
 function Evolution.init()

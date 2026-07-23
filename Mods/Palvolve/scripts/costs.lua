@@ -191,6 +191,12 @@ end
 -- Full price of a pair at a level. Returns costList, err.
 -- costList entries: { id, count, label }
 function Costs.resolve(pair, level, worldCtx)
+    -- per-pair override: a pair marked `free = true` costs nothing at all
+    -- (no stone, no materials) regardless of the global cost switches -
+    -- this is how a tree mixes level-only evolutions with costed ones.
+    -- Fresh table each call, never cached: a free variant must never
+    -- alias a costed same-target sibling through the cache below.
+    if pair.free then return {} end
     -- the level is part of the key: drop tables have level bands, so the
     -- same pair can price differently at different levels. The stone kind
     -- and the per-pair materials override are part of it too: same-target
