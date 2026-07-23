@@ -145,14 +145,17 @@ local function census(page)
     end)
 end
 
+-- returns true when the block was painted or legitimately blanked; false
+-- on a transient soft skip (page race, canvas miss, label class not yet
+-- loaded) so the watch retries instead of committing its dedup key
 local function render(id)
-    if disabled then return end
+    if disabled then return false end
     local lines = nil
     if id and id ~= "" and id ~= "None" then
         pcall(function() lines = api.describeSpecies(id) end)
     end
     local page = findPage()
-    if not page then return end
+    if not page then return false end
     if page ~= pageRef then
         labels = {}
         pageRef = page
@@ -162,7 +165,7 @@ local function render(id)
         for _, w in ipairs(labels) do
             pcall(function() if w:IsValid() then setLabelText(w, " ") end end)
         end
-        return
+        return true -- legitimate blank: species has no configured pairs
     end
     table.insert(lines, 1, I18n.msg("statusEvolveHeader"))
     local c = cfg()
@@ -175,7 +178,7 @@ local function render(id)
         if Config.devMode then
             Log("[palpedia] no canvas panel reachable on this page - skipped")
         end
-        return
+        return false
     end
     local needCreate = false
     for i = 1, math.min(#lines, maxLines) do
@@ -193,7 +196,7 @@ local function render(id)
             local cls = StaticFindObject(CONTENT_WBP)
             clsReady = (cls and cls:IsValid()) == true
         end)
-        if not clsReady then return end
+        if not clsReady then return false end
     end
     for i = 1, math.min(#lines, maxLines) do
         local w = labels[i]
@@ -205,7 +208,7 @@ local function render(id)
             if not w then
                 disabled = true
                 Log("[palpedia] label creation failed - evolution info disabled this session")
-                return
+                return false
             end
             local placed = pcall(function()
                 canvas:AddChildToCanvas(w)
@@ -220,7 +223,7 @@ local function render(id)
             if not placed then
                 disabled = true
                 Log("[palpedia] label placement failed - evolution info disabled this session")
-                return
+                return false
             end
             labels[i] = w
         end
@@ -232,6 +235,7 @@ local function render(id)
             end)
         end
     end
+    return true
 end
 
 -- current selection from the HUD service breadcrumb (plain CharacterID)
@@ -248,25 +252,26 @@ end
 
 -- selection watch: runs ONLY while a Paldex instance is alive on screen
 -- (armed by the open hook, exits the moment the page goes away), so the
--- idle cost outside the Palpedia is zero
+-- idle cost outside the Palpedia is zero. Generation token: a rapid
+-- close-and-reopen inside one poll gap must never revive the OLD loop
+-- (its exit read would otherwise see the re-armed flag and stack loops).
+local watchGen = 0
 local function armWatch()
     if watching or disabled then return end
     watching = true
+    watchGen = watchGen + 1
+    local myGen = watchGen
     LoopAsync(300, function()
-        if disabled then
-            watching = false
+        if disabled or watchGen ~= myGen or not watching then
+            if watchGen == myGen then watching = false end
             return true
         end
         ExecuteInGameThread(function()
-            if not watching then return end
+            if disabled or watchGen ~= myGen or not watching then return end
             local page = findPage()
             local alive = false
             if page then
                 pcall(function() alive = page:IsInViewport() == true end)
-                if not alive then
-                    -- still valid but off screen: treat as closed
-                    alive = false
-                end
             end
             if not alive then
                 watching = false
@@ -275,15 +280,20 @@ local function armWatch()
             end
             local id = selectedSpecies()
             if id and id ~= "" and id ~= "None" and id ~= lastShownId then
-                lastShownId = id
-                local ok, err = pcall(render, id)
+                -- commit the dedup key only when render actually painted or
+                -- legitimately blanked: soft skips retry next tick. A stale
+                -- breadcrumb from a previous visit may paint once over the
+                -- list view - cosmetic, self-corrects on first navigation.
+                local ok, done = pcall(render, id)
                 if not ok then
                     disabled = true
-                    Log("[palpedia] render FAIL (disabled this session): " .. tostring(err))
+                    Log("[palpedia] render FAIL (disabled this session): " .. tostring(done))
+                elseif done then
+                    lastShownId = id
                 end
             end
         end)
-        return not watching
+        return watchGen ~= myGen or not watching
     end)
 end
 
