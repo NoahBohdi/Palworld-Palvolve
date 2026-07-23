@@ -152,10 +152,13 @@ local Config = {
     -- resolution pixels from the page's top-left; nudge x/y if a game
     -- update or another mod moves the layout. Purely cosmetic and fails
     -- closed: any structural surprise collapses the block for the session.
+    -- Covers BOTH pal-detail screens: the standalone status overlay and the
+    -- main menu's Party tab. Default position is the free centre-bottom
+    -- area under the pal model (1920x1080 design space).
     statusEvolutions = {
         enabled = true,
-        x = 96,          -- left edge of the block
-        y = 620,         -- top edge of the block
+        x = 820,         -- left edge of the block
+        y = 840,         -- top edge of the block
         lineHeight = 26, -- vertical spacing per line
         maxLines = 8,    -- header + up to 7 targets
     },

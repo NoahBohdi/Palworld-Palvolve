@@ -92,17 +92,24 @@ end
 
 -- find the live status page by its NATIVE class: avoids the /Game path,
 -- the lazy-load retry dance and any BP-subclass question at once
+-- BOTH pal-detail screens: the MonsterDetail overlay (native class) and
+-- the main-menu Party tab (BP class; backed by PalUIStatusModel, whose
+-- hooks fire for it - the Food/EatingHabits rows prove the pairing)
+local PAGE_CLASSES = { "PalUICharacterStatus", "WBP_MainMenu_Pal_00_C" }
+
 local function findPage()
     local onScreen, lastValid = nil, nil
     pcall(function()
-        for _, w in ipairs(FindAllOf("PalUICharacterStatus") or {}) do
-            if w and w:IsValid() then
-                -- a closed-but-not-yet-GC'd page can precede the live one:
-                -- prefer an on-screen instance, else the NEWEST valid
-                lastValid = w
-                local vp = false
-                pcall(function() vp = w:IsInViewport() == true end)
-                if vp then onScreen = w end
+        for _, clsName in ipairs(PAGE_CLASSES) do
+            for _, w in ipairs(FindAllOf(clsName) or {}) do
+                if w and w:IsValid() then
+                    -- a closed-but-not-yet-GC'd page can precede the live
+                    -- one: prefer an on-screen instance, else NEWEST valid
+                    lastValid = w
+                    local vp = false
+                    pcall(function() vp = w:IsInViewport() == true end)
+                    if vp then onScreen = w end
+                end
             end
         end
     end)
@@ -188,13 +195,16 @@ local function render(param)
     table.insert(lines, 1, I18n.msg("statusEvolveHeader"))
     local c = cfg()
     local maxLines = math.floor(tonumber(c.maxLines) or 8)
-    local x = tonumber(c.x) or 96
-    local y = tonumber(c.y) or 620
+    local x = tonumber(c.x) or 820
+    local y = tonumber(c.y) or 840
     local lineH = tonumber(c.lineHeight) or 26
     local canvas = findCanvas(page)
     if not canvas then
-        disabled = true
-        Log("[status] no canvas panel reachable - evolution block disabled this session")
+        -- soft skip, NOT the disable latch: with two page classes a canvas
+        -- miss on one layout must never kill the block on the other
+        if Config.devMode then
+            Log("[status] no canvas panel reachable on this page - skipped")
+        end
         return
     end
     -- the label class is a /Game BP that only exists once its asset has
