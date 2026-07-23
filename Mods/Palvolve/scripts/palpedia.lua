@@ -82,11 +82,13 @@ local function makeLabel(owner, text)
     return widget
 end
 
+local countLogged = false
 local function findPage()
-    local onScreen, lastValid = nil, nil
+    local onScreen, lastValid, total = nil, nil, 0
     pcall(function()
         for _, w in ipairs(FindAllOf("PalUIPaldex") or {}) do
             if w and w:IsValid() then
+                total = total + 1
                 lastValid = w
                 local vp = false
                 pcall(function() vp = w:IsInViewport() == true end)
@@ -94,6 +96,11 @@ local function findPage()
             end
         end
     end)
+    if Config.devMode and not countLogged then
+        countLogged = true
+        Log(string.format("[palpedia] findPage: %d PalUIPaldex instance(s), onScreen=%s",
+            total, tostring(onScreen ~= nil)))
+    end
     return onScreen or lastValid
 end
 
@@ -239,6 +246,7 @@ local function render(id)
 end
 
 -- current selection from the HUD service breadcrumb (plain CharacterID)
+local lastLoggedId = nil
 local function selectedSpecies()
     local id = nil
     pcall(function()
@@ -247,6 +255,10 @@ local function selectedSpecies()
             id = hud.TransientData.LastOpenedPaldexCharacter:ToString()
         end
     end)
+    if Config.devMode and id ~= lastLoggedId then
+        lastLoggedId = id
+        Log("[palpedia] breadcrumb: " .. tostring(id))
+    end
     return id
 end
 
@@ -261,6 +273,9 @@ local function armWatch()
     watching = true
     watchGen = watchGen + 1
     local myGen = watchGen
+    if Config.devMode then
+        Log(string.format("[palpedia] watch armed (gen %d)", myGen))
+    end
     LoopAsync(300, function()
         if disabled or watchGen ~= myGen or not watching then
             if watchGen == myGen then watching = false end
@@ -274,6 +289,10 @@ local function armWatch()
                 pcall(function() alive = page:IsInViewport() == true end)
             end
             if not alive then
+                if Config.devMode then
+                    Log(string.format("[palpedia] watch gen %d ending (page %s)",
+                        myGen, page and "off-screen" or "gone"))
+                end
                 watching = false
                 lastShownId = nil
                 return
@@ -306,11 +325,16 @@ function Palpedia.init(evolutionApi)
 
     -- OPEN/refresh: after CreateDisplayInfo the page and its entry table
     -- are settled; self IS the live page, no find race
+    local openLogged, filterLogged = false, false
     if pcall(function()
         RegisterHook("/Script/Pal.PalUIPaldex:CreateDisplayInfo",
             function() end,
             function(self)
                 pcall(function()
+                    if Config.devMode and not openLogged then
+                        openLogged = true
+                        Log("[palpedia] CreateDisplayInfo fired")
+                    end
                     lastShownId = nil -- force a re-render for the new page
                     armWatch()
                 end)
@@ -323,6 +347,10 @@ function Palpedia.init(evolutionApi)
             function() end,
             function(self, FilterInfo)
                 pcall(function()
+                    if Config.devMode and not filterLogged then
+                        filterLogged = true
+                        Log("[palpedia] GetFilteredDisplayInfoArray fired")
+                    end
                     lastShownId = nil
                     armWatch()
                 end)
