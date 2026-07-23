@@ -1,24 +1,33 @@
--- palpedia.lua: an "Evolutions" tab on the Palpedia. The tab is a CLONE of
--- the game's own WBP_Paldex_tab widget, added into the same container as
--- Stats/Habitat (native look, native position); clicking it opens a panel
--- listing what the selected species evolves into and what each target
--- needs - target name on one line, requirements indented beneath. Clicking
--- Stats or Habitat closes the panel (real tab semantics), the toggle key
--- (default V) works as the keyboard shortcut, and everything hides when
--- the Palpedia leaves the screen.
+-- palpedia.lua: an "Evolutions" tab on the Palpedia. The tab is a text
+-- label overlaid beside the game's own Stats/Habitat tabs; clicking it
+-- opens a panel listing what the selected species evolves into - each
+-- target tagged as an Evolution or an (element) Adaptation, name line
+-- plus an indented requirements line, a blank spacer between targets.
+-- Clicking Stats or Habitat closes the panel (real tab semantics), the
+-- toggle key (default V) works as the keyboard shortcut, and everything
+-- hides when the Palpedia leaves the screen.
+--
+-- (A CLONE of the game's own WBP_Paldex_tab widget was tried first for a
+-- native look: the clone attaches but always renders as an EMPTY
+-- zero-size shell - its label/brush are injected by sealed owner logic
+-- and its subtree is unreachable from script, so there is nothing to
+-- dress. The overlay label is the honest version of the same idea.)
 --
 -- Click handling is GEOMETRY HIT-TESTING, not widget events: UMG click
 -- delegates cannot be bound from UE4SS Lua, but every widget reports its
 -- viewport rectangle (SlateBlueprintLibrary LocalToViewport - the same
 -- out-param call style radialmenu's CalcAdditionalWidgetPosition proved)
--- and the player controller reports the mouse. A 120ms watch polls both
--- ONLY while the Palpedia is on screen, on cached references - no object
--- scans per tick (the earlier per-tick scans were a measurable stutter).
+-- and the mouse position is readable. The CLICK itself arrives through a
+-- raw UE4SS keybind on LeftMouseButton: menus run in UI input mode where
+-- Slate consumes the button before the player controller's input stack
+-- sees it, so IsInputKeyDown polling stays silent there - the same raw
+-- input layer that makes the toggle key work in menus delivers the
+-- click. The old poll survives as a fallback for input modes that still
+-- feed it. A 120ms watch ticks ONLY while the Palpedia is on screen, on
+-- cached references - no object scans per tick (the earlier per-tick
+-- scans were a measurable stutter).
 --
--- If any cloning step fails (game patch moved the widgets), the tab falls
--- back to a text label at a config position, still clickable by rect and
--- still key-toggleable. Pure presentation, fail-closed: no game state is
--- ever written.
+-- Pure presentation, fail-closed: no game state is ever written.
 local Config = require("config")
 local Role = require("role")
 local I18n = require("i18n")
@@ -28,19 +37,19 @@ local Palpedia = {}
 -- the mod's proven text label class (same recipe as radialmenu/statuspage)
 local CONTENT_WBP = "/Game/Pal/Blueprint/UI/PlayerRadialMenu/WBP_PlayerRadialMenu_MenuContent.WBP_PlayerRadialMenu_MenuContent_C"
 local TAB_WBP_CLASS = "WBP_Paldex_tab_C" -- the game's own tab widget class
+                                         -- (hit-tested for close-on-click)
 
-local api = nil          -- { describeSpecies = fn(idString) -> lines[] or nil }
+local api = nil          -- { describeSpecies = fn(idString) -> entries[] or nil }
 local disabled = false   -- fail-closed latch
 local pageRef = nil      -- live Paldex widget, captured from the open hook
 local hudRef = nil       -- PalHUDService, found once and cached
 local mapRef = nil       -- WBP_Paldex_Map widget (Habitat tab), cached
-local labels = {}        -- panel label widgets, index -> widget
-local ourTab = nil       -- our Evolutions tab widget
-local tabMode = nil      -- "cloned" (native look) | "overlay" (fallback)
+local labels = {}        -- panel label widgets, index -> widget. SPARSE:
+                         -- spacer slots hold no widget, so ipairs/# are
+                         -- unusable - iterate 1..labelsMax with nil checks
+local labelsMax = 0      -- highest slot ever occupied this page instance
+local ourTab = nil       -- our Evolutions tab label (screen-space overlay)
 local gameTabs = {}      -- the game's own tab widgets (for close-on-click)
-local cloneFailed = false   -- a clone proved invisible: stay on overlay mode
-local cloneVerified = false -- the clone measured a real on-screen size
-local cloneCheckTicks = 0
 local panelShown = false
 local lastWant = false   -- edge detector for show/hide transitions
 local mouseWasDown = false
@@ -48,7 +57,6 @@ local lastShownId = nil
 local watching = false
 local watchGen = 0
 local censusDone = false
-local tabCensusDone = false
 
 local function Log(msg)
     print(string.format("[Palvolve] %s\n", msg))
@@ -78,10 +86,17 @@ local function toText(s)
     return nil
 end
 
+-- returns true only when a text object was actually applied - a silent
+-- no-op here would let a reused label keep a previous species' line
 local function setLabelText(widget, text)
     local t = toText(text)
-    if not t then return end
-    pcall(function() widget:SetText(t) end)
+    if not t then return false end
+    local applied = false
+    pcall(function()
+        widget:SetText(t)
+        applied = true
+    end)
+    return applied
 end
 
 local function labelClassReady()
@@ -117,28 +132,33 @@ local function placeOverlay(w, x, y)
 end
 
 local function hidePanelLabels()
-    for _, w in ipairs(labels) do
-        pcall(function() if w:IsValid() then w:SetVisibility(1) end end) -- Collapsed
+    for i = 1, labelsMax do
+        local w = labels[i]
+        if w then
+            pcall(function() if w:IsValid() then w:SetVisibility(1) end end) -- Collapsed
+        end
     end
 end
 
-local function hideOverlayTab()
-    if tabMode == "overlay" and ourTab then
+local function hideTab()
+    if ourTab then
         pcall(function() if ourTab:IsValid() then ourTab:SetVisibility(1) end end)
     end
-    -- a cloned tab lives inside the page's own tree and hides with it
 end
 
 local function dropAllLabels()
-    for _, w in ipairs(labels) do
-        pcall(function() if w:IsValid() then w:RemoveFromParent() end end)
+    for i = 1, labelsMax do
+        local w = labels[i]
+        if w then
+            pcall(function() if w:IsValid() then w:RemoveFromParent() end end)
+        end
     end
     labels = {}
+    labelsMax = 0
     if ourTab then
         pcall(function() if ourTab:IsValid() then ourTab:RemoveFromParent() end end)
         ourTab = nil
     end
-    tabMode = nil
     gameTabs = {}
 end
 
@@ -161,33 +181,6 @@ local function census(page)
             end
         end
     end)
-end
-
--- first TextBlock-like widget inside a widget subtree (bounded descent);
--- used to relabel our cloned tab
-local function findTextBlockIn(w, depth)
-    if not w or depth > 5 then return nil end
-    local valid = false
-    pcall(function() valid = w:IsValid() end)
-    if not valid then return nil end
-    local full = ""
-    pcall(function() full = w:GetClass():GetFullName() end)
-    if full:find("TextBlock", 1, true) then return w end
-    local root = nil
-    pcall(function() root = w:GetRootWidget() end)
-    if root and root ~= w then
-        local hit = findTextBlockIn(root, depth + 1)
-        if hit then return hit end
-    end
-    local n = 0
-    pcall(function() n = w:GetChildrenCount() end)
-    for i = 0, (n or 0) - 1 do
-        local child = nil
-        pcall(function() child = w:GetChildAt(i) end)
-        local hit = findTextBlockIn(child, depth + 1)
-        if hit then return hit end
-    end
-    return nil
 end
 
 -- viewport rectangle of a live widget (SlateBlueprintLibrary; out-params
@@ -232,105 +225,144 @@ local function mouseDown()
     return down
 end
 
--- create our Evolutions tab: clone the game's own tab widget into the same
--- container as Stats/Habitat (native look); fall back to an overlay label
-local function ensureTab(page)
-    local ok = false
-    pcall(function() ok = ourTab and ourTab:IsValid() end)
-    if ok then return end
-    ourTab = nil
-    tabMode = nil
+-- clickable rectangle of the overlay tab: measured geometry when it
+-- resolves, else the placed position plus the widget's desired size (an
+-- overlay's cached geometry can lag its placement - the coordinates we
+-- placed it at are still truth). A dead widget yields NO rect: rectOf
+-- returns nil for freed widgets too, and the fallback must not become the
+-- path that touches one (a UFunction call on a freed UObject faults past
+-- pcall - the click closure is deferred and can outlive the tab).
+local function overlayTabRect()
+    local alive = false
+    pcall(function() alive = ourTab and ourTab:IsValid() end)
+    if not alive then return nil end
+    local r = rectOf(ourTab)
+    if r then return r end
+    local c = cfg()
+    local w, h = 240, 36
+    pcall(function()
+        if not ourTab:IsValid() then return end
+        local d = ourTab:GetDesiredSize()
+        if d and type(d.X) == "number" and type(d.Y) == "number" and d.X > 0 then
+            w, h = d.X, d.Y
+        end
+    end)
+    return { x = tonumber(c.tabX) or 1560, y = tonumber(c.tabY) or 118, w = w, h = h }
+end
+
+-- one click, resolved on the game thread: the tab first (opens the
+-- panel), then the game's own tabs (Stats/Habitat close it - real tab
+-- semantics). source names the detector in devMode logs ("bind" = the
+-- raw UE4SS keybind, "poll" = the IsInputKeyDown edge - menus eat the
+-- latter, which is why both exist).
+local function processClick(source)
+    if disabled or not watching then return end
+    local m = mouseViewportPos()
+    if not m then
+        if Config.devMode then
+            Log("[palpedia] click (" .. source .. "): no mouse position")
+        end
+        return
+    end
+    local function hit(r)
+        return (r and m.X >= r.x and m.X <= r.x + r.w
+            and m.Y >= r.y and m.Y <= r.y + r.h) == true
+    end
+    local tabRect = ourTab and overlayTabRect() or nil
+    if Config.devMode then
+        if tabRect then
+            Log(string.format(
+                "[palpedia] click (%s) at %.0f,%.0f - tab rect %.0f,%.0f %.0fx%.0f",
+                source, m.X, m.Y, tabRect.x, tabRect.y, tabRect.w, tabRect.h))
+        else
+            Log(string.format("[palpedia] click (%s) at %.0f,%.0f - no tab rect",
+                source, m.X, m.Y))
+        end
+    end
+    if hit(tabRect) then
+        if not panelShown then
+            panelShown = true
+            if Config.devMode then Log("[palpedia] tab clicked - panel ON") end
+        end
+    elseif panelShown then
+        for _, t in ipairs(gameTabs) do
+            if hit(rectOf(t)) then
+                panelShown = false
+                if Config.devMode then Log("[palpedia] game tab clicked - panel OFF") end
+                break
+            end
+        end
+    end
+end
+
+-- collect the game's own tab widgets for close-on-click hit-testing
+local function collectGameTabs()
     gameTabs = {}
     pcall(function()
         for _, t in ipairs(FindAllOf(TAB_WBP_CLASS) or {}) do
             if t and t:IsValid() then table.insert(gameTabs, t) end
         end
     end)
-    local template = gameTabs[1]
-    if template and not cloneFailed then
-        if Config.devMode and not tabCensusDone then
-            tabCensusDone = true
-            pcall(function()
-                Log("[palpedia] tab template: " .. template:GetClass():GetFullName()
-                    .. " parent: " .. template:GetParent():GetClass():GetFullName())
-            end)
-            -- dump the template's subtree: teaches us the real text widget
-            -- for driving a future proper clone
-            local function dump(w, depth, path)
-                if not w or depth > 4 then return end
-                local full = ""
-                pcall(function() full = w:GetClass():GetFullName() end)
-                if full ~= "" then
-                    Log("[palpedia] tab tree " .. path .. ": " .. full)
-                end
-                local root = nil
-                pcall(function() root = w:GetRootWidget() end)
-                if root and root ~= w then dump(root, depth + 1, path .. "/r") end
-                local n = 0
-                pcall(function() n = w:GetChildrenCount() end)
-                for i = 0, (n or 0) - 1 do
-                    local child = nil
-                    pcall(function() child = w:GetChildAt(i) end)
-                    if child then dump(child, depth + 1, path .. "/" .. i) end
-                end
-            end
-            pcall(function() dump(template, 0, "t") end)
-        end
-        pcall(function()
-            local parent = template:GetParent()
-            if not (parent and parent:IsValid()) then return end
-            local lib = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
-            local pc = Role.getLocalPlayerController()
-            if not (lib and lib:IsValid() and pc and pc:IsValid()) then return end
-            local clone = lib:Create(page, template:GetClass(), pc)
-            if not (clone and clone:IsValid()) then return end
-            local slot = parent:AddChild(clone)
-            local slotOk = false
-            pcall(function() slotOk = (slot and slot:IsValid()) == true end)
-            if not slotOk then
-                pcall(function() clone:RemoveFromParent() end)
-                return
-            end
-            local tb = findTextBlockIn(clone, 0)
-            if tb then
-                local t = toText(I18n.msg("palpediaTabLabel"))
-                if t then pcall(function() tb:SetText(t) end) end
-            end
-            ourTab = clone
-            tabMode = "cloned"
-            cloneVerified = false
-            cloneCheckTicks = 0
-        end)
-    end
-    if not ourTab and labelClassReady() then
-        local c = cfg()
-        ourTab = makeLabel(page, "[ " .. I18n.msg("palpediaTabLabel")
-            .. " (" .. tostring(c.toggleKey or "V") .. ") ]")
-        if ourTab then
-            placeOverlay(ourTab, tonumber(c.tabX) or 1560, tonumber(c.tabY) or 118)
-            tabMode = "overlay"
-        end
-    end
-    if Config.devMode and ourTab then
-        Log("[palpedia] Evolutions tab created (" .. tostring(tabMode) .. ")")
-    end
 end
 
--- panel content: "Target: reqs" describe lines become a name line plus an
--- indented requirements line, so long requirement sets never run off-screen
+-- create our Evolutions tab: an overlay label beside the game's own tabs
+-- (a clone of them never renders - see the header note). Runs every watch
+-- tick, so every path that does real work must be gated: the label-class
+-- check comes BEFORE the object scan, else a session that opens the
+-- Paldex before the radial wheel would re-scan GUObjectArray at 120ms for
+-- as long as the page stays up (the exact stutter this file's header
+-- forbids).
+local function ensureTab(page)
+    local ok = false
+    pcall(function() ok = ourTab and ourTab:IsValid() end)
+    if ok then
+        -- the game can rebuild its tab widgets while reusing the page
+        -- instance: a dead first entry means the whole list is stale and
+        -- close-on-click would silently die (empty list stays empty until
+        -- the page itself is rebuilt - never rescan per tick on nothing)
+        local t = gameTabs[1]
+        local tOk = false
+        pcall(function() tOk = t and t:IsValid() end)
+        if t and not tOk then collectGameTabs() end
+        return
+    end
+    ourTab = nil -- clear a dead ref BEFORE any gate: the watch would still
+                 -- placeOverlay it (a UFunction on a freed widget faults)
+    if not labelClassReady() then return end
+    local c = cfg()
+    ourTab = makeLabel(page, "[ " .. I18n.msg("palpediaTabLabel")
+        .. " (" .. tostring(c.toggleKey or "V") .. ") ]")
+    if not ourTab then return end -- creation failed: no scan this tick
+    collectGameTabs()
+    placeOverlay(ourTab, tonumber(c.tabX) or 1560, tonumber(c.tabY) or 118)
+    if Config.devMode then Log("[palpedia] Evolutions tab created") end
+end
+
+-- panel content: header, then per target a name line tagged with the kind
+-- of change - "(Fire Adaptation)" / "(Evolution)" - plus an indented
+-- requirements line, with a blank spacer line before each target so the
+-- panel breathes. Blank entries still occupy a label SLOT (the y offset
+-- advances) but never a SetText("") - see render.
+-- Returns nil for an error-shaped describe failure (soft skip: the watch
+-- retries and nothing is committed) and {} when the species legitimately
+-- has no configured pairs (blank panel, committed).
 local function panelLinesFor(id)
-    local raw = nil
-    pcall(function() raw = api.describeSpecies(id) end)
-    if not raw or #raw == 0 then return nil end
+    local entries = nil
+    local ok = pcall(function() entries = api.describeSpecies(id) end)
+    if not ok or entries == nil then return nil end
+    if #entries == 0 then return {} end
     local out = { I18n.msg("statusEvolveHeader") }
-    for _, line in ipairs(raw) do
-        local name, reqs = line:match("^(.-):%s*(.+)$")
-        if name and reqs then
-            table.insert(out, name)
-            table.insert(out, "    " .. reqs)
+    for _, e in ipairs(entries) do
+        local tag
+        if e.kind == "adaptation" then
+            local t = I18n.msg("adaptationTag")
+            tag = e.element and (I18n.element(tostring(e.element)) .. " " .. t) or t
         else
-            table.insert(out, line)
+            tag = I18n.msg("evolutionTag")
         end
+        table.insert(out, "")
+        table.insert(out, string.format("%s  (%s)", tostring(e.name), tag))
+        table.insert(out, "    " .. tostring(e.reqs))
     end
     return out
 end
@@ -339,49 +371,74 @@ end
 -- on a transient soft skip so the watch retries without committing its key
 local function render(page, id)
     if disabled then return false end
-    local lines = (id and id ~= "" and id ~= "None") and panelLinesFor(id) or nil
-    if not lines then
+    local lines
+    if id and id ~= "" and id ~= "None" then
+        lines = panelLinesFor(id)
+        if lines == nil then return false end -- describe failed: retry, no commit
+    else
+        lines = {}
+    end
+    if #lines == 0 then
         hidePanelLabels()
         return true -- legitimate blank: no configured pairs for this id
     end
     local c = cfg()
-    local maxLines = math.floor(tonumber(c.maxLines) or 15)
+    local maxLines = math.floor(tonumber(c.maxLines) or 19)
     local x = tonumber(c.x) or 700
     local y = tonumber(c.y) or 280
-    local lineH = tonumber(c.lineHeight) or 24
+    local lineH = tonumber(c.lineHeight) or 30
+    local shown = math.min(#lines, maxLines)
+    if #lines > maxLines and shown >= 1 then
+        lines[shown] = "..." -- visibly truncated, never silently
+    end
     local needCreate = false
-    for i = 1, math.min(#lines, maxLines) do
-        local w = labels[i]
-        if not (w and w:IsValid()) then
-            needCreate = true
-            break
+    for i = 1, shown do
+        if lines[i] ~= "" then
+            local w = labels[i]
+            if not (w and w:IsValid()) then
+                needCreate = true
+                break
+            end
         end
     end
     if needCreate and not labelClassReady() then return false end
-    for i = 1, math.min(#lines, maxLines) do
-        local w = labels[i]
-        if not (w and w:IsValid()) then
-            w = makeLabel(page, lines[i])
-            if not w then
+    for i = 1, shown do
+        if lines[i] == "" then
+            -- spacer: draw nothing. A label already occupying the slot is
+            -- collapsed rather than SetText("")-ed - an FText conversion
+            -- failure there would silently keep the previous species' line
+            if labels[i] then
+                pcall(function()
+                    if labels[i]:IsValid() then labels[i]:SetVisibility(1) end
+                end)
+            end
+        else
+            local w = labels[i]
+            if not (w and w:IsValid()) then
+                w = makeLabel(page, lines[i])
+                if not w then
+                    disabled = true
+                    hidePanelLabels()
+                    hideTab()
+                    Log("[palpedia] label creation failed - Evolutions tab disabled this session")
+                    return false
+                end
+                labels[i] = w
+                if i > labelsMax then labelsMax = i end
+            end
+            -- confirmed application only: a failed set is a transient soft
+            -- skip (no lastShownId commit), never a stale line
+            if not setLabelText(w, lines[i]) then return false end
+            if not placeOverlay(w, x, y + (i - 1) * lineH) then
                 disabled = true
                 hidePanelLabels()
-                hideOverlayTab()
-                Log("[palpedia] label creation failed - Evolutions tab disabled this session")
+                hideTab()
+                Log("[palpedia] overlay placement failed - Evolutions tab disabled this session")
                 return false
             end
-            labels[i] = w
-        else
-            setLabelText(w, lines[i])
-        end
-        if not placeOverlay(w, x, y + (i - 1) * lineH) then
-            disabled = true
-            hidePanelLabels()
-            hideOverlayTab()
-            Log("[palpedia] overlay placement failed - Evolutions tab disabled this session")
-            return false
         end
     end
-    for i = #lines + 1, #labels do
+    for i = shown + 1, labelsMax do
         if labels[i] then
             pcall(function()
                 if labels[i]:IsValid() then labels[i]:SetVisibility(1) end
@@ -473,64 +530,25 @@ local function armWatch()
                 lastShownId = nil
                 lastWant = false
                 mouseWasDown = false
+                -- real tab semantics: the game reopens its Paldex on the
+                -- Stats tab, so our panel must not come back pre-selected
+                panelShown = false
                 hidePanelLabels()
-                hideOverlayTab()
+                hideTab()
                 return
             end
             census(page)
             ensureTab(page)
-            if tabMode == "overlay" and ourTab then
+            if ourTab then
                 -- overlays do not travel with the page; re-assert placement
                 local c = cfg()
                 placeOverlay(ourTab, tonumber(c.tabX) or 1560, tonumber(c.tabY) or 118)
-            elseif tabMode == "cloned" and not cloneVerified then
-                -- a raw clone of the game's tab can render as an EMPTY shell
-                -- (its label/brush are injected by the sealed tabset logic):
-                -- prove it actually takes up screen space a few frames after
-                -- the add, else remove it and stay on the overlay fallback
-                cloneCheckTicks = cloneCheckTicks + 1
-                if cloneCheckTicks >= 3 then
-                    local r = rectOf(ourTab)
-                    if r and r.w > 8 and r.h > 8 then
-                        cloneVerified = true
-                        if Config.devMode then
-                            Log(string.format("[palpedia] cloned tab visible (%.0fx%.0f)", r.w, r.h))
-                        end
-                    else
-                        if Config.devMode then
-                            Log("[palpedia] cloned tab is invisible (zero size) - overlay fallback")
-                        end
-                        pcall(function()
-                            if ourTab:IsValid() then ourTab:RemoveFromParent() end
-                        end)
-                        ourTab = nil
-                        tabMode = nil
-                        cloneFailed = true -- ensureTab now builds the overlay
-                    end
-                end
             end
-            -- click handling: rising edge, geometry hit-tests
+            -- click handling, poll path: rising edge of the input-stack
+            -- read (menus usually eat it; the raw keybind registered in
+            -- init is the reliable detector - see processClick)
             local down = mouseDown()
-            if down and not mouseWasDown then
-                local m = mouseViewportPos()
-                if m then
-                    local function hit(w)
-                        local r = w and rectOf(w) or nil
-                        return (r and m.X >= r.x and m.X <= r.x + r.w
-                            and m.Y >= r.y and m.Y <= r.y + r.h) == true
-                    end
-                    if ourTab and hit(ourTab) then
-                        panelShown = true
-                    elseif panelShown then
-                        for _, t in ipairs(gameTabs) do
-                            if hit(t) then
-                                panelShown = false
-                                break
-                            end
-                        end
-                    end
-                end
-            end
+            if down and not mouseWasDown then processClick("poll") end
             mouseWasDown = down
             -- panel visibility: selected, and not covering the Habitat map
             local wantPanel = panelShown and not habitatVisible()
@@ -556,7 +574,7 @@ local function armWatch()
                 if not ok then
                     disabled = true
                     hidePanelLabels()
-                    hideOverlayTab()
+                    hideTab()
                     Log("[palpedia] render FAIL (disabled this session): " .. tostring(done))
                 elseif done then
                     lastShownId = id
@@ -614,10 +632,15 @@ function Palpedia.init(evolutionApi)
             end)
     end) then registered = registered + 1 end
 
-    -- keyboard shortcut for the tab (acts only while the Palpedia is up)
+    -- keyboard shortcut for the tab (acts only while the Palpedia is up).
+    -- Same discipline as the click bind below: gate in pure Lua BEFORE the
+    -- game-thread hop (this fires on every press anywhere in the game),
+    -- and never fail registration silently - the summary line would still
+    -- advertise the key.
     local keyName = tostring((cfg()).toggleKey or "V")
-    pcall(function()
+    local keyBindOk = pcall(function()
         RegisterKeyBind(Key[keyName], function()
+            if disabled or not watching then return end
             ExecuteInGameThread(function()
                 if disabled or not watching then return end
                 panelShown = not panelShown
@@ -627,6 +650,27 @@ function Palpedia.init(evolutionApi)
             end)
         end)
     end)
+    if not keyBindOk then
+        Log("Palpedia evolutions: toggle key '" .. keyName
+            .. "' did not register - check palpediaEvolutions.toggleKey")
+    end
+
+    -- the click itself: menus run in UI input mode where Slate consumes
+    -- LeftMouseButton before the player controller's input stack sees it,
+    -- so the watch's IsInputKeyDown poll never fires there - a raw UE4SS
+    -- keybind (the same layer that makes the toggle key work in menus)
+    -- delivers the click. It fires on EVERY click in the game, combat
+    -- included: the pure-Lua gate below keeps idle clicks off the game
+    -- thread.
+    local clickBindOk = pcall(function()
+        RegisterKeyBind(Key.LEFT_MOUSE_BUTTON, function()
+            if disabled or not watching then return end
+            ExecuteInGameThread(function() processClick("bind") end)
+        end)
+    end)
+    if not clickBindOk then
+        Log("Palpedia evolutions: raw click bind unavailable - tab clicks rely on the input poll")
+    end
 
     if registered > 0 then
         Log(string.format("Palpedia evolutions active (%d/2 hooks, tab + %s key)",

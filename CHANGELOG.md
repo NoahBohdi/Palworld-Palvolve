@@ -2,7 +2,18 @@
 
 ## [Unreleased]
 
-## [1.4.4] - 2026-07-23 (community build, with the author's permission)
+## [1.4.5] - 2026-07-23 (community build, with the author's permission)
+
+### Fixed
+
+- The Palpedia Evolutions tab now actually responds to clicks. The game's menus consume mouse clicks before they reach the layer the mod was polling, so clicking the tab did nothing and only the toggle key worked; the click is now read at the same raw input level that makes the toggle key work inside menus (with the old polling kept as a fallback). Clicking Stats or Habitat still closes the panel, and the panel no longer reopens on its own when you close and reopen the Palpedia - a fresh Palpedia always starts on Stats, like a real tab.
+- A transient failure while looking up a species' evolutions (for example during a world transition) no longer blanks that species' panel for the rest of the session - the panel simply retries.
+
+### Changed
+
+- Each evolution target in the panel is now labelled with what kind of change it is: an **(Evolution)** or an **(element Adaptation)** - so "Fuack Ignis  (Fire Adaptation)" tells you at a glance it wants an Adaptation Stone rather than an Evolution Stone. Element names follow your game language.
+- The panel breathes: a blank line between targets, wider default line spacing (`lineHeight` 30), and when a species has more targets than `maxLines` can show, the cut is marked with a visible "..." instead of silently dropping entries.
+- The native-look cloned tab is gone for good: the game's own tab widget always renders as an empty shell when cloned from script (its looks are injected by internals that packed assets keep out of reach), so the labelled overlay tab - previously the fallback - is now the only mode, and the code carries no dead clone path.
 
 ### Changed
 

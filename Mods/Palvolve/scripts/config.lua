@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.4.4",
+    modVersion = "1.4.5",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -165,24 +165,23 @@ local Config = {
         maxLines = 8,    -- header + up to 7 targets
     },
 
-    -- The Evolutions tab on the Palpedia: a CLICKABLE clone of the game's
-    -- own tab widget joins the Stats/Habitat strip (native look); clicking
-    -- it opens a panel listing what the selected species evolves into and
+    -- The Evolutions tab on the Palpedia: a CLICKABLE tab-style label sits
+    -- beside the game's Stats/Habitat tabs (at tabX/tabY); clicking it
+    -- opens a panel listing what the selected species evolves into and
     -- what each target needs (level, conditions, costs at the pair's
-    -- minimum level - the Paldex shows species, not individuals). Clicking
+    -- minimum level - the Paldex shows species, not individuals), each
+    -- target tagged as an Evolution or an (element) Adaptation. Clicking
     -- Stats/Habitat closes it; the toggle key is the keyboard shortcut.
-    -- If a game patch breaks the cloning, a labelled fallback at tabX/tabY
-    -- keeps the feature alive. Positions are viewport pixels (1920x1080).
-    -- Cosmetic, fails closed.
+    -- Positions are viewport pixels (1920x1080). Cosmetic, fails closed.
     palpediaEvolutions = {
         enabled = true,
         toggleKey = "V", -- keyboard shortcut for the tab
-        tabX = 1560,     -- FALLBACK tab-label position (cloning failed only)
+        tabX = 1560,     -- tab-label position (screen-space)
         tabY = 118,
         x = 700,         -- panel top-left (the free area under the model)
         y = 280,
-        lineHeight = 24, -- vertical spacing per line
-        maxLines = 15,   -- header + up to 7 targets (name + reqs lines)
+        lineHeight = 30, -- vertical spacing per line
+        maxLines = 19,   -- header + up to 6 targets (spacer + name + reqs)
     },
 
     -- Withdrawing (recalling) your pal during the dissolve cancels the

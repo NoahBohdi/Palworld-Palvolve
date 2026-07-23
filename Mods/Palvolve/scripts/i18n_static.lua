@@ -71,6 +71,8 @@ return {
             ["evolvingInto"] = "Evolving into %s...",
             ["statusEvolveHeader"] = "Evolves into:",
             ["palpediaTabLabel"] = "Evolutions",
+            ["adaptationTag"] = "Adaptation",
+            ["evolutionTag"] = "Evolution",
             ["cancelWithdrawn"] = "Evolution cancelled - the pal was withdrawn",
             ["cancelWithdrawnRefunded"] = "Evolution cancelled - the pal was withdrawn; cost refunded",
             ["reachedLevel"] = "%s reached level %d and can evolve into %s!%s (press %s)",
