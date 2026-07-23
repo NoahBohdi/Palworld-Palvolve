@@ -90,8 +90,15 @@ local function findPage()
             if w and w:IsValid() then
                 total = total + 1
                 lastValid = w
+                -- the Palpedia is a CHILD of the main menu, never a viewport
+                -- top-level: IsInViewport() is false even while it is on
+                -- screen (proven by the gen-1 diagnostic). The widget's own
+                -- visibility flag is the usable on-screen signal.
                 local vp = false
                 pcall(function() vp = w:IsInViewport() == true end)
+                if not vp then
+                    pcall(function() vp = w:IsVisible() == true end)
+                end
                 if vp then onScreen = w end
             end
         end
@@ -286,7 +293,13 @@ local function armWatch()
             local page = findPage()
             local alive = false
             if page then
+                -- child-of-menu widget: IsInViewport() lies (see findPage);
+                -- own visibility flag keeps the watch alive while the tab
+                -- shows, and ends it when the menu hides or destroys it
                 pcall(function() alive = page:IsInViewport() == true end)
+                if not alive then
+                    pcall(function() alive = page:IsVisible() == true end)
+                end
             end
             if not alive then
                 if Config.devMode then
