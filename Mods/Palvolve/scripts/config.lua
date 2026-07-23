@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.4.2",
+    modVersion = "1.4.3",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -165,17 +165,23 @@ local Config = {
         maxLines = 8,    -- header + up to 7 targets
     },
 
-    -- Evolution info on the Palpedia: every species entry lists what it
-    -- evolves into and what each target needs (level, conditions, and costs
-    -- priced at the pair's minimum level - the Paldex shows species, not
-    -- individuals). The block renders over the detail card (right half);
-    -- nudge x/y per resolution. Cosmetic, fails closed.
+    -- The Evolutions pseudo-tab on the Palpedia: a tab-style label sits
+    -- beside Stats/Habitat, and the toggle key opens a panel listing what
+    -- the selected species evolves into and what each target needs (level,
+    -- conditions, costs at the pair's minimum level - the Paldex shows
+    -- species, not individuals). Target name on one line, requirements
+    -- indented beneath. The panel hides on the Habitat tab and whenever
+    -- the Palpedia closes. Positions are viewport pixels (1920x1080);
+    -- nudge per resolution. Cosmetic, fails closed.
     palpediaEvolutions = {
         enabled = true,
-        x = 1180,        -- left edge of the block (1920x1080 design space)
-        y = 300,         -- top edge of the block
-        lineHeight = 26, -- vertical spacing per line
-        maxLines = 8,    -- header + up to 7 targets
+        toggleKey = "V", -- opens/closes the panel while the Palpedia is up
+        tabX = 1560,     -- pseudo-tab label position (beside Habitat)
+        tabY = 118,
+        x = 700,         -- panel top-left (the free area under the model)
+        y = 280,
+        lineHeight = 24, -- vertical spacing per line
+        maxLines = 15,   -- header + up to 7 targets (name + reqs lines)
     },
 
     -- Withdrawing (recalling) your pal during the dissolve cancels the
@@ -1715,7 +1721,7 @@ if user then
         if user.palpediaEvolutions.enabled ~= nil then
             Config.palpediaEvolutions.enabled = user.palpediaEvolutions.enabled == true
         end
-        for _, k in ipairs({ "x", "y", "lineHeight", "maxLines" }) do
+        for _, k in ipairs({ "toggleKey", "tabX", "tabY", "x", "y", "lineHeight", "maxLines" }) do
             if user.palpediaEvolutions[k] ~= nil then
                 Config.palpediaEvolutions[k] = user.palpediaEvolutions[k]
             end

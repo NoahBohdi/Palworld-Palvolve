@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-07-23 (community build, with the author's permission)
+
+### Changed
+
+- The Palpedia evolution info is now an **Evolutions pseudo-tab**: a tab-style label sits beside Stats/Habitat and the toggle key (default `V`, shown on the label, configurable) opens the panel - target name on one line, requirements indented beneath, in the free area under the Pal model. The panel hides on the Habitat tab, when toggled off, and whenever the Palpedia closes. (A literal third button inside the game's own tab strip is not reachable from script - its widget internals live in packed assets - so the key-toggled equivalent is the robust version of the same idea.)
+- The panel renders as a screen-space overlay instead of attaching into the Palpedia's widget tree (which has no reachable canvas - the cause of 1.4.2's invisible block), and the selection watch now reuses captured references instead of scanning the object array every tick, fixing a stutter the 1.4.2 diagnostics build introduced.
+
 ## [1.4.2] - 2026-07-23 (community build, with the author's permission)
 
 ### Changed

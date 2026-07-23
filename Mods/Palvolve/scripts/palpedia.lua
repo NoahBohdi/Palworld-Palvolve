@@ -1,29 +1,23 @@
--- palpedia.lua: shows a SPECIES' configured evolutions and their
--- requirements (level, conditions, costs priced at the pair's minimum
--- level) on its Palpedia (Paldex) entry. Pure presentation, fail-closed:
--- reads the tree through the evolution module's species describe API and
--- paints text labels; no game state is ever written.
+-- palpedia.lua: an "Evolutions" pseudo-tab on the Palpedia. A tab-style
+-- label sits beside the game's Stats/Habitat strip; pressing the toggle key
+-- (default V, hinted on the label) opens a panel listing what the selected
+-- species evolves into and what each target needs - target name on one
+-- line, requirements indented beneath. The panel hides while the Habitat
+-- map is up, when toggled off, and whenever the Palpedia leaves the screen.
 --
--- Rendering is a SCREEN-SPACE OVERLAY (label widgets AddToViewport'd at a
--- config position), deliberately independent of the Paldex's internal
--- widget tree: the live page has no reachable CanvasPanel (proven by the
--- devMode diagnostics), and any tree-attachment heuristic breaks with the
--- next layout patch. The labels show only while the Paldex is on screen.
+-- Why a PSEUDO-tab: the real tabset's API lives inside pak-packed widget
+-- blueprints (unreadable from disk, unhookable by name without guesswork),
+-- so a key-toggled overlay is the robust equivalent - zero dependence on
+-- the game's layout internals, which also survives game patches.
 --
--- Surface (SDK headers + live-session diagnostics):
---   PalUIPaldex:CreateDisplayInfo        native OPEN trigger; the post-hook
---                                        self IS the live page - stored and
---                                        reused (the proven radial pattern),
---                                        so watch ticks never scan objects
---   PalUIPaldex:GetFilteredDisplayInfoArray  list rebuild; re-arms the watch
---   PalHUDService.TransientData.LastOpenedPaldexCharacter
---                                        the selected species (plain
---                                        CharacterID FName; live-verified) -
---                                        polled at 300ms ONLY while the page
---                                        is on screen
---   IsInViewport() is FALSE for this page even on screen (it is a CHILD of
---   the main menu, not a viewport top-level) - IsVisible() is the usable
---   on-screen signal; both are accepted.
+-- Rendering is a SCREEN-SPACE OVERLAY (labels AddToViewport'd): the live
+-- page has no reachable CanvasPanel (proven via devMode diagnostics), and
+-- IsInViewport() is FALSE for it even on screen (child of the main menu) -
+-- IsVisible() is the usable on-screen signal. The page and HUD service are
+-- captured once and reused; watch ticks never scan the object array (the
+-- earlier per-tick scans were a measurable stutter).
+--
+-- Pure presentation, fail-closed: no game state is ever written.
 local Config = require("config")
 local Role = require("role")
 local I18n = require("i18n")
@@ -37,7 +31,11 @@ local api = nil          -- { describeSpecies = fn(idString) -> lines[] or nil }
 local disabled = false   -- fail-closed latch
 local pageRef = nil      -- live Paldex widget, captured from the open hook
 local hudRef = nil       -- PalHUDService, found once and cached
-local labels = {}        -- overlay label widgets, index -> widget
+local mapRef = nil       -- WBP_Paldex_Map widget (Habitat tab), cached
+local labels = {}        -- panel label widgets, index -> widget
+local tabLabel = nil     -- the pseudo-tab label beside Stats/Habitat
+local panelShown = false -- the pseudo-tab's toggle state
+local lastWant = false   -- edge detector for show/hide transitions
 local lastShownId = nil
 local watching = false
 local watchGen = 0
@@ -77,6 +75,15 @@ local function setLabelText(widget, text)
     pcall(function() widget:SetText(t) end)
 end
 
+local function labelClassReady()
+    local ready = false
+    pcall(function()
+        local cls = StaticFindObject(CONTENT_WBP)
+        ready = (cls and cls:IsValid()) == true
+    end)
+    return ready
+end
+
 local function makeLabel(owner, text)
     local widget = nil
     pcall(function()
@@ -91,23 +98,39 @@ local function makeLabel(owner, text)
     return widget
 end
 
-local function hideLabels()
+-- place (or re-place) an overlay label at viewport position x,y
+local function placeOverlay(w, x, y)
+    return pcall(function()
+        if not w:IsInViewport() then w:AddToViewport(120) end
+        w:SetPositionInViewport({ X = x, Y = y }, true)
+        w:SetVisibility(4) -- SelfHitTestInvisible: never eats clicks
+    end)
+end
+
+local function hidePanelLabels()
     for _, w in ipairs(labels) do
         pcall(function() if w:IsValid() then w:SetVisibility(1) end end) -- Collapsed
     end
 end
 
-local function dropLabels()
-    for _, w in ipairs(labels) do
-        pcall(function()
-            if w:IsValid() then w:RemoveFromParent() end
-        end)
+local function hideTab()
+    if tabLabel then
+        pcall(function() if tabLabel:IsValid() then tabLabel:SetVisibility(1) end end)
     end
-    labels = {}
 end
 
--- devMode: one-time dump of the page's top-level structure (reference for
--- any future native-anchored layout work)
+local function dropAllLabels()
+    for _, w in ipairs(labels) do
+        pcall(function() if w:IsValid() then w:RemoveFromParent() end end)
+    end
+    labels = {}
+    if tabLabel then
+        pcall(function() if tabLabel:IsValid() then tabLabel:RemoveFromParent() end end)
+        tabLabel = nil
+    end
+end
+
+-- devMode: one-time dump of the page's top-level structure
 local function census(page)
     if censusDone or not Config.devMode then return end
     censusDone = true
@@ -128,27 +151,40 @@ local function census(page)
     end)
 end
 
--- returns true when the block was painted or legitimately blanked; false
+-- panel content: "Target: reqs" describe lines become a name line plus an
+-- indented requirements line, so long requirement sets never run off-screen
+local function panelLinesFor(id)
+    local raw = nil
+    pcall(function() raw = api.describeSpecies(id) end)
+    if not raw or #raw == 0 then return nil end
+    local out = { I18n.msg("statusEvolveHeader") }
+    for _, line in ipairs(raw) do
+        local name, reqs = line:match("^(.-):%s*(.+)$")
+        if name and reqs then
+            table.insert(out, name)
+            table.insert(out, "    " .. reqs)
+        else
+            table.insert(out, line)
+        end
+    end
+    return out
+end
+
+-- returns true when the panel was painted or legitimately blanked; false
 -- on a transient soft skip (label class not yet loaded) so the watch
 -- retries later without committing its dedup key
 local function render(page, id)
     if disabled then return false end
-    local lines = nil
-    if id and id ~= "" and id ~= "None" then
-        pcall(function() lines = api.describeSpecies(id) end)
-    end
-    if not lines or #lines == 0 then
-        hideLabels()
+    local lines = (id and id ~= "" and id ~= "None") and panelLinesFor(id) or nil
+    if not lines then
+        hidePanelLabels()
         return true -- legitimate blank: no configured pairs for this id
     end
-    table.insert(lines, 1, I18n.msg("statusEvolveHeader"))
     local c = cfg()
-    local maxLines = math.floor(tonumber(c.maxLines) or 8)
-    local x = tonumber(c.x) or 1180
-    local y = tonumber(c.y) or 300
-    local lineH = tonumber(c.lineHeight) or 26
-    -- the label class loads with its asset (radial wheel); not-loaded is
-    -- transient - skip this render and retry rather than latch disabled
+    local maxLines = math.floor(tonumber(c.maxLines) or 15)
+    local x = tonumber(c.x) or 700
+    local y = tonumber(c.y) or 280
+    local lineH = tonumber(c.lineHeight) or 24
     local needCreate = false
     for i = 1, math.min(#lines, maxLines) do
         local w = labels[i]
@@ -157,43 +193,30 @@ local function render(page, id)
             break
         end
     end
-    if needCreate then
-        local clsReady = false
-        pcall(function()
-            local cls = StaticFindObject(CONTENT_WBP)
-            clsReady = (cls and cls:IsValid()) == true
-        end)
-        if not clsReady then return false end
-    end
+    if needCreate and not labelClassReady() then return false end
     for i = 1, math.min(#lines, maxLines) do
         local w = labels[i]
-        if w and w:IsValid() then
-            setLabelText(w, lines[i])
-            pcall(function()
-                w:SetPositionInViewport({ X = x, Y = y + (i - 1) * lineH }, true)
-                w:SetVisibility(4) -- SelfHitTestInvisible: never eats clicks
-            end)
-        else
+        if not (w and w:IsValid()) then
             w = makeLabel(page, lines[i])
             if not w then
                 disabled = true
-                Log("[palpedia] label creation failed - evolution info disabled this session")
-                return false
-            end
-            local placed = pcall(function()
-                w:AddToViewport(120) -- above the menu stack
-                w:SetPositionInViewport({ X = x, Y = y + (i - 1) * lineH }, true)
-                w:SetVisibility(4)
-            end)
-            if not placed then
-                disabled = true
-                Log("[palpedia] overlay placement failed - evolution info disabled this session")
+                hidePanelLabels()
+                hideTab()
+                Log("[palpedia] label creation failed - evolution tab disabled this session")
                 return false
             end
             labels[i] = w
+        else
+            setLabelText(w, lines[i])
+        end
+        if not placeOverlay(w, x, y + (i - 1) * lineH) then
+            disabled = true
+            hidePanelLabels()
+            hideTab()
+            Log("[palpedia] overlay placement failed - evolution tab disabled this session")
+            return false
         end
     end
-    -- surplus labels from a previous, longer readout
     for i = #lines + 1, #labels do
         if labels[i] then
             pcall(function()
@@ -227,11 +250,36 @@ local function selectedSpecies()
     return id
 end
 
+-- the Habitat tab's map widget: while it is visible the player is on the
+-- Habitat tab and the panel must stay out of the way. Found at most once
+-- per watch arm (single bounded scan, not per-tick).
+local function habitatVisible()
+    local ok = false
+    pcall(function() ok = mapRef and mapRef:IsValid() end)
+    if not ok then return false end
+    local vis = false
+    pcall(function() vis = mapRef:IsVisible() == true end)
+    return vis
+end
+
+local function findMapOnce()
+    local ok = false
+    pcall(function() ok = mapRef and mapRef:IsValid() end)
+    if ok then return end
+    mapRef = nil
+    pcall(function()
+        for _, w in ipairs(FindAllOf("WBP_Paldex_Map_C") or {}) do
+            if w and w:IsValid() then
+                mapRef = w
+                break
+            end
+        end
+    end)
+end
+
 -- selection watch: 300ms ticks ONLY while the stored page is on screen.
--- Each tick costs a few UFunction calls on cached refs - no object scans,
--- no logging, no tree walks (the previous per-tick FindAllOf retry loop
--- was a measurable stutter). Generation token: a rapid close-and-reopen
--- must never revive a stale loop.
+-- Generation token: a rapid close-and-reopen must never revive a stale
+-- loop. Each tick costs a few UFunction calls on cached refs.
 local function armWatch()
     if watching or disabled then return end
     watching = true
@@ -240,6 +288,7 @@ local function armWatch()
     if Config.devMode then
         Log(string.format("[palpedia] watch armed (gen %d)", myGen))
     end
+    findMapOnce()
     LoopAsync(300, function()
         if disabled or watchGen ~= myGen or not watching then
             if watchGen == myGen then watching = false end
@@ -261,11 +310,39 @@ local function armWatch()
                 end
                 watching = false
                 lastShownId = nil
-                hideLabels()
+                lastWant = false
+                hidePanelLabels()
+                hideTab()
                 return
             end
             census(page)
-            -- a list rebuild can kill our labels: force a repaint if so
+            -- the pseudo-tab label shows whenever the Palpedia does
+            local c = cfg()
+            local tabOk = false
+            pcall(function() tabOk = tabLabel and tabLabel:IsValid() end)
+            if not tabOk then
+                tabLabel = nil
+                if labelClassReady() then
+                    tabLabel = makeLabel(page, (tostring(c.toggleKey or "V"))
+                        .. ": " .. I18n.msg("statusEvolveHeader"))
+                end
+            end
+            if tabLabel then
+                placeOverlay(tabLabel,
+                    tonumber(c.tabX) or 1560, tonumber(c.tabY) or 118)
+            end
+            -- panel visibility: toggled on, and not covering the Habitat map
+            local wantPanel = panelShown and not habitatVisible()
+            if wantPanel ~= lastWant then
+                lastWant = wantPanel
+                if wantPanel then
+                    lastShownId = nil -- rising edge: force a repaint
+                else
+                    hidePanelLabels()
+                end
+            end
+            if not wantPanel then return end
+            -- a rebuild can kill our labels: force a repaint if so
             if lastShownId then
                 local w = labels[1]
                 local wOk = false
@@ -279,7 +356,8 @@ local function armWatch()
                 local ok, done = pcall(render, page, id)
                 if not ok then
                     disabled = true
-                    hideLabels()
+                    hidePanelLabels()
+                    hideTab()
                     Log("[palpedia] render FAIL (disabled this session): " .. tostring(done))
                 elseif done then
                     lastShownId = id
@@ -312,8 +390,7 @@ function Palpedia.init(evolutionApi)
                         Log("[palpedia] CreateDisplayInfo fired")
                     end
                     if page ~= pageRef then
-                        dropLabels() -- labels belong to the viewport, but a
-                                     -- fresh page means a fresh session: rebuild
+                        dropAllLabels() -- fresh page instance: rebuild overlays
                         pageRef = page
                     end
                     lastShownId = nil
@@ -338,8 +415,24 @@ function Palpedia.init(evolutionApi)
             end)
     end) then registered = registered + 1 end
 
+    -- the pseudo-tab's toggle key: global keybind, but it only acts while
+    -- the Palpedia watch is alive (i.e. the Palpedia is on screen)
+    local keyName = tostring((cfg()).toggleKey or "V")
+    pcall(function()
+        RegisterKeyBind(Key[keyName], function()
+            ExecuteInGameThread(function()
+                if disabled or not watching then return end
+                panelShown = not panelShown
+                if Config.devMode then
+                    Log("[palpedia] panel toggled " .. (panelShown and "ON" or "OFF"))
+                end
+            end)
+        end)
+    end)
+
     if registered > 0 then
-        Log(string.format("Palpedia evolutions active (%d/2 hooks)", registered))
+        Log(string.format("Palpedia evolutions active (%d/2 hooks, toggle %s)",
+            registered, keyName))
     else
         Log("Palpedia evolutions: no hooks registered - feature inactive")
     end
