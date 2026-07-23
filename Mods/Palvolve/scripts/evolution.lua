@@ -363,6 +363,16 @@ end
 -- supersedes the old one WITHOUT a restore (it re-flags the same actor
 -- synchronously below), so no damageable gap opens and a late closer of the
 -- superseded run can no longer punch a hole into the live window.
+-- AActor-level damage flag; Palworld's own damage pipeline sits above it,
+-- so callers layer their own guarantee on top (the protection window adds
+-- an HP pump; the wild-cusp telegraph deliberately does NOT heal, so a low
+-- HP wild pal keeps its juicy capture odds while it cannot die)
+local function setActorDamageable(a, damageable)
+    if not (a and a:IsValid()) then return end
+    pcall(function() a:SetCanBeDamaged(damageable) end)
+    pcall(function() a.bCanBeDamaged = damageable end)
+end
+
 local activeProtections = {}
 
 local function startProtection(param, holder, key, label)
@@ -379,14 +389,6 @@ local function startProtection(param, holder, key, label)
     local prev = activeProtections[pkey]
     if prev then prev.active = false end -- supersede, deliberately no restore
     activeProtections[pkey] = prot
-
-    -- AActor-level flag; Palworld's own damage pipeline sits above it, hence
-    -- the HP pump as the guaranteed layer underneath
-    local function setDamageable(a, damageable)
-        if not (a and a:IsValid()) then return end
-        pcall(function() a:SetCanBeDamaged(damageable) end)
-        pcall(function() a.bCanBeDamaged = damageable end)
-    end
 
     -- the protected individual's current body ONLY: during the respawn gap
     -- the player can summon a DIFFERENT pal (the summon key is not blocked),
@@ -409,7 +411,7 @@ local function startProtection(param, holder, key, label)
             -- re-assert every tick: cheap, and survives both the actor
             -- churn (old body -> new body) and anything that resets the
             -- flag during activation
-            setDamageable(a, false)
+            setActorDamageable(a, false)
             lastActor = a
         end
         pcall(function()
@@ -426,8 +428,8 @@ local function startProtection(param, holder, key, label)
         if activeProtections[pkey] == prot then activeProtections[pkey] = nil end
         if not restore then return end
         local a = currentActor()
-        if a then setDamageable(a, true) end
-        if lastActor and lastActor ~= a then setDamageable(lastActor, true) end
+        if a then setActorDamageable(a, true) end
+        if lastActor and lastActor ~= a then setActorDamageable(lastActor, true) end
         if prot.swapCommitted then
             pcall(function() if param and param:IsValid() then param:FullRecoveryHP() end end)
         end
@@ -2294,6 +2296,485 @@ local function autoEvolveTick()
     end
 end
 
+-- ---------------------------------------------------------------- wild cusp
+
+-- Wild cusp evolutions (Config.wildCusp): some wild pals are "at the cusp" -
+-- their level already satisfies one of their species' evolutions - and when
+-- a fight pushes their HP below the threshold, they evolve on the spot.
+-- Cusp-ness is a DETERMINISTIC per-individual roll (djb2 of the instance id
+-- against the configured chance), so the same pal is a cusp pal in every
+-- session with zero saved state; environmentChance entries raise or lower
+-- the bar while the pal itself satisfies that condition (a Mau that would
+-- not cusp in grassland can cusp in the desert).
+--
+-- Authority-only, combat-gated, and deliberately CATCHABLE: through the
+-- telegraph the pal keeps its low HP (sphere odds stay juicy) and is only
+-- death-flagged, and every deferred stage re-checks ownership - a sphere
+-- that lands cancels the evolution and the player keeps the UN-evolved pal.
+-- The swap itself is the same param rewrite as player evolutions (identity,
+-- gender, Lucky and Alpha preserved; IV bonus + full heal applied); the
+-- actor is rebuilt through the character manager's own handle respawn
+-- (SpawnCharacterByHandle - DespawnCharacterByHandle's sibling, nil
+-- callback exactly like that proven call). No costs, no snapshot: wild
+-- pals pay nothing and are not the player's to roll back.
+local wildTriggered = {}   -- individualKey -> true (one evolution per session)
+local wildBusyAt = nil     -- os.clock() while a wild sequence runs (single
+                           -- flight; the scanner watchdogs a stale stamp)
+local wildRunSeq = 0       -- run token so a stale run's finish cannot clear
+                           -- a newer run's busy stamp
+local wildActorClass = nil -- resolved once: which FindAllOf name yields pals
+local wildScanOffset = 0   -- rotating scan start so a horde at the head of
+                           -- the actor list cannot starve later candidates
+
+local function wildHash(key)
+    local h = 5381
+    for i = 1, #key do
+        h = (h * 33 + key:byte(i)) % 4294967296
+    end
+    return h % 100
+end
+
+-- HP fraction via the fixed-point read conditions.lua documents
+-- (GetHP().Value is FixedPoint64 at 1000 units per HP; GetMaxHP is plain)
+local function wildHpFraction(param)
+    local frac = nil
+    pcall(function()
+        local hp = param:GetHP().Value
+        local max = param:GetMaxHP()
+        if max and max > 0 then frac = hp / (max * 1000) end
+    end)
+    return frac
+end
+
+-- the HIGHEST matching environmentChance entry replaces the base chance;
+-- non-string keys are skipped (an array-style user table must fail closed
+-- per entry, not kill the scanner - splitParamId indexes the id raw)
+local function wildEffectiveChance(cfg, condCtx)
+    local base = tonumber(cfg.chance) or 10
+    local best = nil
+    for condId, c in pairs(cfg.environmentChance or {}) do
+        local n = tonumber(c)
+        if n and type(condId) == "string" then
+            local ok = Conditions.evaluate({ conditions = { condId } }, condCtx)
+            if ok and (not best or n > best) then best = n end
+        end
+    end
+    return best or base
+end
+
+-- first pair passing the wild gates; conditions evaluate against the WILD
+-- pal (fail closed: player-dependent conditions simply never match here)
+local function wildPickPair(id, isAlpha, level, condCtx, grace)
+    for _, cand in ipairs(Config.findPairs(id)) do
+        if isAlpha and not swapTargetId(cand, true) then
+            -- no alpha form for this target: next candidate
+        elseif (level + grace) < cand.minLevel then
+            -- out of reach even with the grace band
+        elseif Conditions.evaluate(cand, condCtx) then
+            return cand
+        end
+    end
+    return nil
+end
+
+local function wildSpawnParams(x, y, z, yaw)
+    return {
+        SpawnLocation = { X = x, Y = y, Z = z + 20 },
+        SpawnRotation = { Pitch = 0, Yaw = yaw or 0, Roll = 0 },
+        SpawnScale = { X = 1, Y = 1, Z = 1 },
+        -- 2 = AdjustIfPossibleButAlwaysSpawn
+        SpawnCollisionHandlingOverride = 2,
+        bAlwaysRelevant = false,
+        bNeedAdjustToFloor = true,
+        AdjustUpOffset = 0,
+        bAdjustShortRayLength = false,
+        bStartAsInactivePalCharacter = false,
+    }
+end
+
+local function wildFlash(a)
+    pcall(function()
+        local vec = a.VisualEffectComponent
+        if vec and vec:IsValid() then
+            vec:AddVisualEffect_ToALL(2, { FloatValues = {} }, 0)
+        end
+    end)
+end
+
+-- One wild transformation. Every deferred stage re-checks its handles and
+-- the CAPTURE rule: the moment the individual becomes owned, the evolution
+-- is off and the player keeps the un-evolved pal.
+local function wildEvolve(mgr, handle, actor, param, pair, isAlpha, level, key)
+    wildRunSeq = wildRunSeq + 1
+    local myRun = wildRunSeq
+    wildBusyAt = os.clock()
+    -- consumed at LAUNCH, not at finish: after a watchdog release the
+    -- scanner must never relaunch the same individual while a stale run's
+    -- callbacks may still be queued (shared-handle churn, and the stale
+    -- run's belt-restore would de-protect the new telegraph)
+    wildTriggered[key] = true
+    local cfg = Config.wildCusp or {}
+    local targetId = swapTargetId(pair, isAlpha) or pair.to
+    local done = false
+    local committed = false -- true once the species swap verified
+    local function finishWild()
+        if done then return end
+        done = true
+        wildTriggered[key] = true -- win or lose, this individual is done
+        if not committed then
+            -- belt: on a cancel the original body may still exist without
+            -- having passed a restore site (e.g. capture tore it down
+            -- between our checks) - a pooled body must never re-enter the
+            -- world undamageable
+            pcall(function()
+                if actor and actor:IsValid() then setActorDamageable(actor, true) end
+            end)
+        end
+        -- only this run's finish may clear the busy stamp (the scanner's
+        -- watchdog can have started a newer run over a stale one)
+        if wildRunSeq == myRun then wildBusyAt = nil end
+    end
+
+    local oldX, oldY, oldZ, oldYaw = nil, nil, nil, 0
+    pcall(function()
+        local loc = actor:K2_GetActorLocation()
+        oldX, oldY, oldZ = loc.X, loc.Y, loc.Z
+    end)
+    pcall(function() oldYaw = actor:K2_GetActorRotation().Yaw end)
+    if not (oldX and oldY and oldZ) then
+        finishWild()
+        return
+    end
+
+    -- telegraph: freeze + death-flag, deliberately NO heal (capture odds
+    -- stay those of a low-HP pal), flash so the player can read the moment
+    -- and choose: sphere it now, or face the evolved form
+    setFrozen(actor, true)
+    setActorDamageable(actor, false)
+    wildFlash(actor)
+    Log(string.format("Wild cusp: %s (Lv %d) is evolving into %s...",
+        pair.from, level, pair.to))
+
+    local telegraphMs = math.floor(math.max(400, tonumber(cfg.telegraphMs) or 1800))
+    LoopAsync(telegraphMs, function()
+        ExecuteInGameThread(function()
+            if done then return end
+            -- the stage body is pcall-shielded: an unexpected engine error
+            -- must release the single-flight stamp and unfreeze the pal,
+            -- never strand the feature for the session
+            local okStage, errStage = pcall(function()
+            if not (mgr and mgr:IsValid() and handle and handle:IsValid()
+                and param and param:IsValid()) then
+                finishWild()
+                return
+            end
+            if isOwned(param) then
+                -- sphered during the telegraph: the catch wins
+                Log("Wild cusp: captured during the telegraph - evolution cancelled")
+                local a = nil
+                pcall(function() a = handle:TryGetIndividualActor() end)
+                if a and a:IsValid() then
+                    setActorDamageable(a, true)
+                    setFrozen(a, false)
+                end
+                finishWild()
+                return
+            end
+            local a = nil
+            pcall(function() a = handle:TryGetIndividualActor() end)
+            if not (a and a:IsValid()) then
+                -- killed or despawned during the telegraph
+                finishWild()
+                return
+            end
+            local inSphere = false
+            pcall(function() inSphere = a:IsHidden() == true end)
+            if inSphere then
+                -- mid-capture shake: never yank the pal out of the ball;
+                -- whatever the sphere decides, this evolution is over. But
+                -- a FAILED capture breaks the pal back out - check back
+                -- once after the shakes resolve and unfreeze a still-wild
+                -- survivor so no statue is left standing.
+                Log("Wild cusp: capture in progress - evolution cancelled")
+                setActorDamageable(a, true)
+                local checked = false
+                LoopAsync(4000, function()
+                    if checked then return true end
+                    checked = true
+                    ExecuteInGameThread(function()
+                        pcall(function()
+                            if not (handle and handle:IsValid()) then return end
+                            local cur = handle:TryGetIndividualActor()
+                            if cur and cur:IsValid() and param and param:IsValid()
+                                and not isOwned(param) then
+                                setActorDamageable(cur, true)
+                                setFrozen(cur, false)
+                            end
+                        end)
+                    end)
+                    return true
+                end)
+                finishWild()
+                return
+            end
+            -- tear the old body down, swap in the despawned state (the
+            -- safest write moment, mirroring the player path)
+            pcall(function() mgr:DespawnCharacterByHandle(handle, nil) end)
+            pollUntil(150, 2000, function()
+                local cur = nil
+                pcall(function() cur = handle:TryGetIndividualActor() end)
+                return not (cur and cur:IsValid())
+            end, function(despawned)
+                if done then return end
+                if not (mgr and mgr:IsValid() and handle and handle:IsValid()) then
+                    finishWild() -- world/handles died mid-teardown: touch nothing
+                    return
+                end
+                if not despawned then
+                    local cur = nil
+                    pcall(function() cur = handle:TryGetIndividualActor() end)
+                    if cur and cur:IsValid() then
+                        setActorDamageable(cur, true)
+                        setFrozen(cur, false)
+                    end
+                    finishWild()
+                    return
+                end
+                if not (param and param:IsValid()) then finishWild() return end
+                if isOwned(param) then
+                    Log("Wild cusp: captured at the swap boundary - evolution cancelled")
+                    finishWild()
+                    return
+                end
+                local okId, curId, curAlpha = pcall(function()
+                    return baseCharacterId(param:GetCharacterID():ToString())
+                end)
+                if not okId or curId ~= pair.from or curAlpha ~= isAlpha then
+                    -- identity unreadable or changed mid-teardown: put the
+                    -- world back instead of deleting the pal
+                    Log("Wild cusp: identity check failed after despawn - respawning as-is")
+                    pcall(function()
+                        mgr:SpawnCharacterByHandle(handle,
+                            wildSpawnParams(oldX, oldY, oldZ, oldYaw), nil)
+                    end)
+                    finishWild()
+                    return
+                end
+                local okSwap = pcall(function()
+                    param.SaveParameter.CharacterID = FName(targetId)
+                    param.SaveParameterMirror.CharacterID = FName(targetId)
+                end)
+                local idNow = ""
+                pcall(function() idNow = param:GetCharacterID():ToString() end)
+                if not okSwap or idNow ~= targetId then
+                    Log("Wild cusp: swap failed - respawning the old form")
+                    pcall(function()
+                        mgr:SpawnCharacterByHandle(handle,
+                            wildSpawnParams(oldX, oldY, oldZ, oldYaw), nil)
+                    end)
+                    finishWild()
+                    return
+                end
+                committed = true
+                -- same benefits as player evolutions
+                applyIvBonus(param)
+                pcall(function() param:FullRecoveryHP() end)
+                -- rebuild the actor as the new species at the same spot
+                pcall(function()
+                    mgr:SpawnCharacterByHandle(handle,
+                        wildSpawnParams(oldX, oldY, oldZ, oldYaw), nil)
+                end)
+                pollUntil(150, 5000, function()
+                    local na = nil
+                    pcall(function() na = handle:TryGetIndividualActor() end)
+                    return (na and na:IsValid()) == true
+                end, function(spawned)
+                    if done then return end
+                    if not (handle and handle:IsValid()) then
+                        finishWild() -- world died during the respawn wait
+                        return
+                    end
+                    if not spawned then
+                        -- the individual persists despawned; the area
+                        -- respawns wild pals naturally, same as a culled one
+                        Log("Wild cusp: respawn did not confirm (" .. targetId .. ")")
+                        finishWild()
+                        return
+                    end
+                    local na = nil
+                    pcall(function() na = handle:TryGetIndividualActor() end)
+                    if na and na:IsValid() then
+                        -- brief reveal grace, then it is a normal wild pal
+                        setActorDamageable(na, false)
+                        wildFlash(na)
+                        local released = false
+                        LoopAsync(1500, function()
+                            if released then return true end
+                            released = true
+                            ExecuteInGameThread(function()
+                                local cur = nil
+                                pcall(function()
+                                    if handle and handle:IsValid() then
+                                        cur = handle:TryGetIndividualActor()
+                                    end
+                                end)
+                                if cur and cur:IsValid() then
+                                    setActorDamageable(cur, true)
+                                end
+                            end)
+                            return true
+                        end)
+                    end
+                    Log(string.format("EVOLVED (wild): %s -> %s (Lv %d)",
+                        pair.from, targetId, level))
+                    finishWild()
+                end)
+            end)
+            end) -- pcall: stage shield
+            if not okStage then
+                Log("Wild cusp stage FAIL: " .. tostring(errStage))
+                pcall(function()
+                    if actor and actor:IsValid() then
+                        setActorDamageable(actor, true)
+                        setFrozen(actor, false)
+                    end
+                end)
+                finishWild()
+            end
+        end)
+        return true
+    end)
+end
+
+-- Combat-gated scanner. When nobody is fighting, a tick is one FindAllOf
+-- over player controllers plus one battle-manager boolean; the per-pal work
+-- only happens for nearby, low-HP, unowned pals - and the expensive tail
+-- (conditions + pair pick) only for the rare one that won its cusp roll.
+-- Returns "nopawns" so the arming loop can back off on an empty server.
+local function wildCuspTick()
+    if wildBusyAt then
+        -- watchdog: a dropped callback must not kill the feature for the
+        -- session (the player path has lockBusy for the same reason)
+        if (os.clock() - wildBusyAt) > 30 then
+            Log("Wild cusp sequence stuck - watchdog releasing the slot")
+            wildBusyAt = nil
+        else
+            return
+        end
+    end
+    local cfg = Config.wildCusp or {}
+    if not Role.hasWorldAuthority() then return end
+    local util = palUtility()
+    if not util then return end
+    local pawns = {}
+    for _, pc in ipairs(FindAllOf("PalPlayerController") or {}) do
+        if pc:IsValid() then
+            local ctx = Role.playerCtxFor(pc)
+            local pawn = ctx and ctx.pawn
+            if pawn and pawn:IsValid() then table.insert(pawns, pawn) end
+        end
+    end
+    if #pawns == 0 then return "nopawns" end
+    local inBattle = false
+    pcall(function()
+        local bm = util:GetBattleManager(pawns[1])
+        if bm and bm:IsValid() then inBattle = bm:IsBattleModeAnyPlayer() == true end
+    end)
+    if not inBattle then return end
+
+    -- pal actors on the map: BP_MonsterBase_C is the class the level-up
+    -- hook targets; fall back to the native base if it yields nothing
+    local list = nil
+    if wildActorClass then
+        list = FindAllOf(wildActorClass)
+    else
+        for _, name in ipairs({ "BP_MonsterBase_C", "PalMonsterCharacter" }) do
+            list = FindAllOf(name)
+            if list and #list > 0 then
+                wildActorClass = name
+                if Config.devMode then
+                    Log(string.format("[wildcusp] actor class %s (%d)", name, #list))
+                end
+                break
+            end
+        end
+    end
+    if not list then return end
+
+    local range2 = (tonumber(cfg.range) or 8000) ^ 2
+    local threshold = tonumber(cfg.hpThreshold) or 0.35
+    local grace = tonumber(cfg.levelGrace) or 0
+    local budget = math.max(1, tonumber(cfg.maxPerScan) or 12)
+
+    local function consider(actor)
+        if not (actor and actor:IsValid()) then return false end
+        local nearPawn = nil
+        pcall(function()
+            local loc = actor:K2_GetActorLocation()
+            for _, pawn in ipairs(pawns) do
+                local pl = pawn:K2_GetActorLocation()
+                local dx, dy, dz = loc.X - pl.X, loc.Y - pl.Y, loc.Z - pl.Z
+                if (dx * dx + dy * dy + dz * dz) <= range2 then
+                    nearPawn = pawn
+                    return
+                end
+            end
+        end)
+        if not nearPawn then return false end
+        local param = paramOf(actor)
+        if not (param and param:IsValid()) then return false end
+        if isOwned(param) then return false end
+        local key = individualKey(param)
+        if key == "" or wildTriggered[key] then return false end
+        -- budget counts genuine wild candidates; the cheap disqualifiers
+        -- above stay unbudgeted and the rotating start below guarantees a
+        -- crowd cannot starve candidates later in the actor list
+        budget = budget - 1
+        local frac = wildHpFraction(param)
+        if not frac or frac <= 0 or frac > threshold then return false end
+        local hidden = false
+        pcall(function() hidden = actor:IsHidden() == true end)
+        if hidden then return false end -- inside a sphere or otherwise staged
+        local id, isAlpha = baseCharacterId(param:GetCharacterID():ToString())
+        local pairList = Config.findPairs(id)
+        if not pairList or #pairList == 0 then return false end
+        -- region conditions resolve through a PLAYER's region id; this pal
+        -- is fighting within range of nearPawn, so that player's region is
+        -- a faithful proxy. Pawn-based conditions (playerLevel, isGliding,
+        -- inOwnBase, inCombat) therefore read that player too - a
+        -- playerLevel-gated pair means "a nearby player at least this
+        -- strong". Party/trust/riding conditions still fail closed.
+        local condCtx = { actor = actor, param = param,
+            playerCtx = { pawn = nearPawn }, holder = actor }
+        if wildHash(key) >= wildEffectiveChance(cfg, condCtx) then return false end
+        local level = 0
+        pcall(function() level = param:GetLevel() end)
+        local pair = wildPickPair(id, isAlpha, level, condCtx, grace)
+        if not pair then return false end
+        local mgr = findManager(actor)
+        if not mgr then return false end
+        local handle = nil
+        pcall(function() handle = mgr:GetIndividualHandleFromCharacterParameter(param) end)
+        if not (handle and handle:IsValid()) then return false end
+        wildEvolve(mgr, handle, actor, param, pair, isAlpha, level, key)
+        return true
+    end
+
+    -- circular sweep from a rotating start: the next tick resumes right
+    -- after the last actor examined, so every pal gets its turn within a
+    -- few ticks no matter how crowded the head of the list is
+    local n = #list
+    if n == 0 then return end
+    local start = wildScanOffset % n
+    local advanced = 0
+    for step = 0, n - 1 do
+        if budget <= 0 then break end
+        advanced = step + 1
+        if consider(list[((start + step) % n) + 1]) then break end
+    end
+    wildScanOffset = (start + advanced) % n
+end
+
 function Evolution.rollbackLast(playerCtx)
     local function say(msg)
         Log(msg)
@@ -2450,6 +2931,39 @@ function Evolution.init()
             Log(string.format("auto-evolve armed (every %gs, free evolutions only)",
                 intervalMs / 1000))
         end
+    end
+
+    -- wild cusp scanner: an AUTHORITY feature (single player, listen host
+    -- or dedicated server - wild pals are world simulation; clients just
+    -- see the result replicate, so this arms OUTSIDE the keybind gate).
+    -- Off-thread pre-gates keep idle ticks off the game thread: on a pure
+    -- client ServerCheck never settles "local", and an empty dedicated
+    -- server backs off via the nopawns skip counter.
+    local wildCfg = Config.wildCusp or {}
+    if wildCfg.enabled then
+        local wildMs = math.floor(math.max(1000,
+            (tonumber(wildCfg.scanIntervalSeconds) or 2) * 1000))
+        local idleSkips = 0
+        LoopAsync(wildMs, function()
+            if idleSkips > 0 then
+                idleSkips = idleSkips - 1
+                return false
+            end
+            if not Role.isDedicated() and ServerCheck.getStatus() ~= "local" then
+                return false
+            end
+            ExecuteInGameThread(function()
+                local ok, res = pcall(wildCuspTick)
+                if not ok then
+                    Log("wild cusp FAIL: " .. tostring(res))
+                elseif res == "nopawns" then
+                    idleSkips = 14 -- empty server: ease off for ~30s
+                end
+            end)
+            return false
+        end)
+        Log(string.format("wild cusp evolutions armed (every %gs, %g%% base chance)",
+            wildMs / 1000, tonumber(wildCfg.chance) or 10))
     end
 
     -- Level-up notification: fires ONCE per individual and target once the

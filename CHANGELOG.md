@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-07-23 (community build, with the author's permission)
+
+### Added
+
+- Wild cusp evolutions (`wildCusp` in `scripts\config.lua`, on by default): a wild Pal whose level already satisfies one of its species' evolutions has a chance (10% by default) to be "at the cusp" - when a fight pushes its HP below the threshold (35%), it evolves right in front of you. Whether a given Pal is a cusp Pal is decided deterministically from its identity, so the same individual is a cusp Pal in every session without any saved state. Pairs with environment conditions take part wherever the Pal itself satisfies them (a Mau only becomes Sekhmet in the desert by day), and `environmentChance` lets specific environments use their own encounter chance (say, caves at 25%). Evolving wild Pals get the full player treatment - IV bonus, full heal, protection through the reveal - and keep level, gender, Lucky and Alpha status; evolutions cost wild Pals nothing.
+- The catch decision: through the short telegraph before the transformation (about 2 seconds of flash and freeze) the Pal keeps its low HP and stays fully catchable - sphere it then, at low-HP catch odds, and the capture wins: the evolution cancels and you keep the UN-evolved form. Let it finish and you face a full-HP evolved Pal instead - better prize, harder fight, worse sphere odds. A capture that lands anywhere mid-sequence cancels the evolution the same way; the transformation never overrides a catch.
+- The scanner behind this runs only while a player is actually in combat (out of combat it costs a single boolean check), only on the world authority (host or server; clients simply see the result), examines only nearby Pals with a per-tick cap, and eases off on an empty server.
+
+### Notes
+
+- Wild cusp evolutions are not snapshotted for `/palvolve rollback` (they are not the player's to roll back); a cusp-evolved Pal you then catch behaves exactly like any caught Pal.
+- The wild respawn path uses the character manager's own handle respawn (`SpawnCharacterByHandle`), verified against the game's SDK headers and the shipping build's symbol table - but not yet play-tested in-game; if it misbehaves, set `wildCusp.enabled = false` in `scripts\config.lua`.
+
 ## [1.3.9] - 2026-07-23 (community build, with the author's permission)
 
 ### Added

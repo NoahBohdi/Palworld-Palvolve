@@ -23,7 +23,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.3.9",
+    modVersion = "1.4.0",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -68,6 +68,43 @@ local Config = {
         healPumpMs = 250,       -- HP re-top + flag re-assert interval
         maxWindowSeconds = 90,  -- hard deadline backstop; every normal
                                 -- sequence end releases much earlier
+    },
+
+    -- Wild cusp evolutions: a wild pal whose level already satisfies one of
+    -- its species' evolutions has a chance to be "at the cusp" - when its HP
+    -- drops below the threshold in a fight, it evolves right there. The roll
+    -- is deterministic per individual (hashed from its instance id), so a
+    -- cusp pal stays a cusp pal across save/load with no stored state.
+    -- During the short telegraph before the swap the pal is death-protected
+    -- but NOT healed and stays fully catchable: sphere it then (at its juicy
+    -- low-HP catch odds) and you catch the UN-evolved form - the evolution
+    -- aborts; let it finish and you face a full-HP evolved pal worth more
+    -- (it gets the same benefits as player evolutions: IV bonus, full heal,
+    -- protection through the reveal). Pairs with environment conditions
+    -- (desert, cave, night, weather...) participate: region checks use the
+    -- nearby fighting player's position as the pal's proxy (the pal is
+    -- within range of them by definition), and player-pawn checks like
+    -- playerLevel read that same nearby player ("a player at least this
+    -- strong is around"); party/trust/riding conditions never match wild
+    -- pals. Authority-side only (host/server); costs never apply to wild
+    -- pals.
+    wildCusp = {
+        enabled = true,
+        chance = 10,             -- percent chance a wild pal is a cusp pal
+        hpThreshold = 0.35,      -- evolves when HP fraction drops below this
+        scanIntervalSeconds = 2, -- scanner cadence (runs ONLY during combat)
+        range = 8000,            -- only pals within this range of a player
+        levelGrace = 0,          -- also allow pairs up to N levels above the
+                                 -- pal's level ("pushed over the edge")
+        maxPerScan = 12,         -- nearby wild candidates fully examined per
+                                 -- tick; the sweep stops once this budget is
+                                 -- spent, and the rotating start guarantees
+                                 -- every pal gets its turn within a few ticks
+        telegraphMs = 1800,      -- catch-window staging before the swap
+        -- per-environment chance overrides: while the pal itself satisfies
+        -- the condition, the HIGHEST matching entry replaces `chance`,
+        -- e.g. { inDesert = 25, inCave = 25, night = 15 }
+        environmentChance = {},
     },
 
     -- Layered grand finale at the reveal (finale_recipes.lua + finale.lua)
@@ -1634,6 +1671,18 @@ if user then
         end
         for _, k in ipairs({ "healPumpMs", "maxWindowSeconds" }) do
             if user.evolveProtection[k] ~= nil then Config.evolveProtection[k] = user.evolveProtection[k] end
+        end
+    end
+    if type(user.wildCusp) == "table" then
+        if user.wildCusp.enabled ~= nil then
+            Config.wildCusp.enabled = user.wildCusp.enabled == true
+        end
+        for _, k in ipairs({ "chance", "hpThreshold", "scanIntervalSeconds",
+            "range", "levelGrace", "maxPerScan", "telegraphMs" }) do
+            if user.wildCusp[k] ~= nil then Config.wildCusp[k] = user.wildCusp[k] end
+        end
+        if type(user.wildCusp.environmentChance) == "table" then
+            Config.wildCusp.environmentChance = user.wildCusp.environmentChance
         end
     end
     print(string.format("[Palvolve] user config loaded (%d pairs, %s)\n", #Config.map, tostring(userSource)))
