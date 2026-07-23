@@ -1,0 +1,18 @@
+{
+    "BP_BuildObject_MedicineFacility_01_C": {
+        "ItemConverterParameter": {
+            "TargetTypesA": [
+                "EPalItemTypeA::Food",
+                "EPalItemTypeA::Consume",
+                "EPalItemTypeA::Material"
+            ],
+            "TargetTypesB": [
+                "EPalItemTypeB::Medicine",
+                "EPalItemTypeB::Drug",
+                "EPalItemTypeB::ConsumeGainStatusPoints",
+                "EPalItemTypeB::Palvolve_Craft"
+            ],
+            "TargetRankMax": 3
+        }
+    }
+}

@@ -1,0 +1,110 @@
+{
+    "Palvolve_Essence_Normal": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_normal",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999030,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Fire": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_fire",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999031,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Water": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_water",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999032,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Leaf": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_leaf",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999033,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Electricity": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_electricity",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999034,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Ice": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_ice",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999035,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Earth": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_earth",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999036,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Dark": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_dark",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999037,
+        "Weight": 0.5
+    },
+    "Palvolve_Essence_Dragon": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/essence_dragon",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 2,
+        "Price": 1500,
+        "MaxStackCount": 99,
+        "SortId": 999038,
+        "Weight": 0.5
+    }
+}

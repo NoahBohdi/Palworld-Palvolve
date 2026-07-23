@@ -1,0 +1,110 @@
+{
+    "Palvolve_AdaptationStone_Normal": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_normal",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999010,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Fire": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_fire",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999011,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Water": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_water",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999012,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Leaf": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_leaf",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999013,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Electricity": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_electricity",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999014,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Ice": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_ice",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999015,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Earth": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_earth",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999016,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Dark": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_dark",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999017,
+        "Weight": 1
+    },
+    "Palvolve_AdaptationStone_Dragon": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone_dragon",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 2,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999018,
+        "Weight": 1
+    }
+}

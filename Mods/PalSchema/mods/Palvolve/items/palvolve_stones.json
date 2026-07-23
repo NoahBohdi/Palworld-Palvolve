@@ -1,0 +1,26 @@
+{
+    "Palvolve_EvolutionStone": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/evolutionstone",
+        "TypeA": "Material",
+        "TypeB": "Palvolve_Craft",
+        "Rank": 1,
+        "Rarity": 3,
+        "Price": 5000,
+        "MaxStackCount": 99,
+        "SortId": 999001,
+        "Weight": 1.0
+    },
+    "Palvolve_AdaptionStone": {
+        "Type": "Generic",
+        "IconTexture": "$resource/Palvolve/adaptionstone",
+        "TypeA": "Material",
+        "TypeB": "MaterialProccessing",
+        "Rank": 1,
+        "Rarity": 2,
+        "Price": 3000,
+        "MaxStackCount": 99,
+        "SortId": 999029,
+        "Weight": 1.0
+    }
+}
