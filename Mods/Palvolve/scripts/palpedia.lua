@@ -38,6 +38,9 @@ local labels = {}        -- panel label widgets, index -> widget
 local ourTab = nil       -- our Evolutions tab widget
 local tabMode = nil      -- "cloned" (native look) | "overlay" (fallback)
 local gameTabs = {}      -- the game's own tab widgets (for close-on-click)
+local cloneFailed = false   -- a clone proved invisible: stay on overlay mode
+local cloneVerified = false -- the clone measured a real on-screen size
+local cloneCheckTicks = 0
 local panelShown = false
 local lastWant = false   -- edge detector for show/hide transitions
 local mouseWasDown = false
@@ -244,13 +247,34 @@ local function ensureTab(page)
         end
     end)
     local template = gameTabs[1]
-    if template then
+    if template and not cloneFailed then
         if Config.devMode and not tabCensusDone then
             tabCensusDone = true
             pcall(function()
                 Log("[palpedia] tab template: " .. template:GetClass():GetFullName()
                     .. " parent: " .. template:GetParent():GetClass():GetFullName())
             end)
+            -- dump the template's subtree: teaches us the real text widget
+            -- for driving a future proper clone
+            local function dump(w, depth, path)
+                if not w or depth > 4 then return end
+                local full = ""
+                pcall(function() full = w:GetClass():GetFullName() end)
+                if full ~= "" then
+                    Log("[palpedia] tab tree " .. path .. ": " .. full)
+                end
+                local root = nil
+                pcall(function() root = w:GetRootWidget() end)
+                if root and root ~= w then dump(root, depth + 1, path .. "/r") end
+                local n = 0
+                pcall(function() n = w:GetChildrenCount() end)
+                for i = 0, (n or 0) - 1 do
+                    local child = nil
+                    pcall(function() child = w:GetChildAt(i) end)
+                    if child then dump(child, depth + 1, path .. "/" .. i) end
+                end
+            end
+            pcall(function() dump(template, 0, "t") end)
         end
         pcall(function()
             local parent = template:GetParent()
@@ -274,12 +298,14 @@ local function ensureTab(page)
             end
             ourTab = clone
             tabMode = "cloned"
+            cloneVerified = false
+            cloneCheckTicks = 0
         end)
     end
     if not ourTab and labelClassReady() then
         local c = cfg()
-        ourTab = makeLabel(page, tostring(c.toggleKey or "V") .. ": "
-            .. I18n.msg("palpediaTabLabel"))
+        ourTab = makeLabel(page, "[ " .. I18n.msg("palpediaTabLabel")
+            .. " (" .. tostring(c.toggleKey or "V") .. ") ]")
         if ourTab then
             placeOverlay(ourTab, tonumber(c.tabX) or 1560, tonumber(c.tabY) or 118)
             tabMode = "overlay"
@@ -457,6 +483,31 @@ local function armWatch()
                 -- overlays do not travel with the page; re-assert placement
                 local c = cfg()
                 placeOverlay(ourTab, tonumber(c.tabX) or 1560, tonumber(c.tabY) or 118)
+            elseif tabMode == "cloned" and not cloneVerified then
+                -- a raw clone of the game's tab can render as an EMPTY shell
+                -- (its label/brush are injected by the sealed tabset logic):
+                -- prove it actually takes up screen space a few frames after
+                -- the add, else remove it and stay on the overlay fallback
+                cloneCheckTicks = cloneCheckTicks + 1
+                if cloneCheckTicks >= 3 then
+                    local r = rectOf(ourTab)
+                    if r and r.w > 8 and r.h > 8 then
+                        cloneVerified = true
+                        if Config.devMode then
+                            Log(string.format("[palpedia] cloned tab visible (%.0fx%.0f)", r.w, r.h))
+                        end
+                    else
+                        if Config.devMode then
+                            Log("[palpedia] cloned tab is invisible (zero size) - overlay fallback")
+                        end
+                        pcall(function()
+                            if ourTab:IsValid() then ourTab:RemoveFromParent() end
+                        end)
+                        ourTab = nil
+                        tabMode = nil
+                        cloneFailed = true -- ensureTab now builds the overlay
+                    end
+                end
             end
             -- click handling: rising edge, geometry hit-tests
             local down = mouseDown()
