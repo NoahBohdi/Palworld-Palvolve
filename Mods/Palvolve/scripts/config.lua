@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.4.3",
+    modVersion = "1.4.4",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -165,18 +165,19 @@ local Config = {
         maxLines = 8,    -- header + up to 7 targets
     },
 
-    -- The Evolutions pseudo-tab on the Palpedia: a tab-style label sits
-    -- beside Stats/Habitat, and the toggle key opens a panel listing what
-    -- the selected species evolves into and what each target needs (level,
-    -- conditions, costs at the pair's minimum level - the Paldex shows
-    -- species, not individuals). Target name on one line, requirements
-    -- indented beneath. The panel hides on the Habitat tab and whenever
-    -- the Palpedia closes. Positions are viewport pixels (1920x1080);
-    -- nudge per resolution. Cosmetic, fails closed.
+    -- The Evolutions tab on the Palpedia: a CLICKABLE clone of the game's
+    -- own tab widget joins the Stats/Habitat strip (native look); clicking
+    -- it opens a panel listing what the selected species evolves into and
+    -- what each target needs (level, conditions, costs at the pair's
+    -- minimum level - the Paldex shows species, not individuals). Clicking
+    -- Stats/Habitat closes it; the toggle key is the keyboard shortcut.
+    -- If a game patch breaks the cloning, a labelled fallback at tabX/tabY
+    -- keeps the feature alive. Positions are viewport pixels (1920x1080).
+    -- Cosmetic, fails closed.
     palpediaEvolutions = {
         enabled = true,
-        toggleKey = "V", -- opens/closes the panel while the Palpedia is up
-        tabX = 1560,     -- pseudo-tab label position (beside Habitat)
+        toggleKey = "V", -- keyboard shortcut for the tab
+        tabX = 1560,     -- FALLBACK tab-label position (cloning failed only)
         tabY = 118,
         x = 700,         -- panel top-left (the free area under the model)
         y = 280,

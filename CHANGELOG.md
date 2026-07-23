@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-07-23 (community build, with the author's permission)
+
+### Changed
+
+- The Palpedia Evolutions tab is now a real, clickable tab: a clone of the game's own tab widget joins the Stats/Habitat strip (native look, native position). Clicking it opens the evolutions panel, clicking Stats or Habitat closes it, and the toggle key remains the keyboard shortcut. Click detection is geometry-based (widget rectangles + mouse state), so no game widget events are touched; if a game patch ever breaks the tab cloning, a labelled fallback keeps the feature working.
+
 ## [1.4.3] - 2026-07-23 (community build, with the author's permission)
 
 ### Changed
