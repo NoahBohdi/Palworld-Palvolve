@@ -192,8 +192,16 @@ end
 -- costList entries: { id, count, label }
 function Costs.resolve(pair, level, worldCtx)
     -- the level is part of the key: drop tables have level bands, so the
-    -- same pair can price differently at different levels
-    local cacheKey = pair.from .. ">" .. pair.to .. ":" .. tostring(level or 0)
+    -- same pair can price differently at different levels. The stone kind
+    -- and the per-pair materials override are part of it too: same-target
+    -- either/or VARIANTS may price differently (e.g. one carries
+    -- materials = {}), and a from>to:level key alone would hand one
+    -- variant's cached list to the other - hiding a free variant from the
+    -- auto-evolve gates, or pricing a costed one as free.
+    local cacheKey = pair.from .. ">" .. pair.to
+        .. ":" .. tostring(pair.stone)
+        .. (pair.materials and (":" .. tostring(pair.materials)) or "")
+        .. ":" .. tostring(level or 0)
     if resolveCache[cacheKey] then return resolveCache[cacheKey] end
 
     local list = {}

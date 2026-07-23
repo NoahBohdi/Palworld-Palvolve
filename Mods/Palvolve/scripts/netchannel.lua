@@ -24,6 +24,13 @@ end
 local MAGIC = 0x50560000
 local MAGIC_MASK = 0xFFFF0000
 local OP_EVOLVE = 7
+-- Auto-evolve variant: identical payload, but the host must refuse to
+-- consume ANY cost. The client only auto-fires evolutions that are free
+-- against ITS OWN config; on cost-config skew the host rejects the request
+-- instead of silently charging a prompt-less evolution. A pre-1.3.9 host
+-- ignores this opcode entirely (magic matches, opcode does not), which
+-- degrades to "auto-evolve does nothing there" - safe.
+local OP_EVOLVE_FREE = 8
 
 -- host -> client phase signals, carried in SendScreenLogToClient (invisible
 -- in the retail HUD; the client mod hooks that RPC and parses the prefix).
@@ -58,7 +65,8 @@ local reqCounter = 0
 
 -- Sends "evolve my summoned pal via radial option <pairIndex>" to the host.
 -- Returns ok (the send was issued; delivery/result comes back as a chat ack).
-function NetChannel.sendEvolve(playerCtx, pairIndex)
+-- freeOnly marks an auto-evolve request: the host must not consume any cost.
+function NetChannel.sendEvolve(playerCtx, pairIndex, freeOnly)
     if not (playerCtx and playerCtx.pc and playerCtx.pc:IsValid()) then
         return false, "no player"
     end
@@ -68,7 +76,8 @@ function NetChannel.sendEvolve(playerCtx, pairIndex)
         if not (holder and holder:IsValid()) then error("no otomo holder component") end
         reqCounter = (reqCounter + 1) & 0x7FFFFF
         local index = ((reqCounter << 8) | (pairIndex & 0xFF)) & 0x7FFFFFFF
-        holder:SetSelectOtomoID_ToServer(MAGIC | OP_EVOLVE, index)
+        local opcode = freeOnly and OP_EVOLVE_FREE or OP_EVOLVE
+        holder:SetSelectOtomoID_ToServer(MAGIC | opcode, index)
     end)
     if not ok then Log("[net] send failed") end
     return ok
@@ -156,7 +165,7 @@ local function greetSender(senderCtx)
     Log("Handshake: greeted client (pong v" .. tostring(Config.modVersion) .. ")")
 end
 
--- handler(senderCtx, pairIndex, holder) -> ok, message
+-- handler(senderCtx, pairIndex, freeOnly) -> ok, message
 -- Runs entirely on the game thread inside the RPC's own hook frame: RPC
 -- handlers already execute on the game thread, and the holder reference from
 -- `self` only stays valid within that frame (deferring it via LoopAsync lets
@@ -170,12 +179,14 @@ function NetChannel.initHost(handler)
     -- parameter (same holder, valid in the post scope) and runs the evolve.
     local pendingPairIndex = nil -- set by pre when a valid evolve arrives
     local pendingRestore = nil   -- selection value to restore after the body
+    local pendingFreeOnly = nil  -- true when the request came in as OP_EVOLVE_FREE
 
     local hostHookOk = pcall(function()
         RegisterHook("/Script/Pal.PalOtomoHolderComponentBase:SetSelectOtomoID_ToServer",
             function(self, ID, Index)
                 pendingPairIndex = nil
                 pendingRestore = nil
+                pendingFreeOnly = nil
                 pcall(function()
                     local id = ID:get()
                     if (id & MAGIC_MASK) ~= MAGIC then return end -- vanilla selection
@@ -207,21 +218,37 @@ function NetChannel.initHost(handler)
                         pendingRestore = cur
                     end)
 
+                    local isEvolve = (opcode == OP_EVOLVE or opcode == OP_EVOLVE_FREE)
+
                     local senderCtx = Role.playerCtxFor(owner)
                     if not (senderCtx and senderCtx.playerUId) then
-                        if opcode == OP_EVOLVE then Log("Evolve request dropped: sender player id unresolved") end
+                        if isEvolve then Log("Evolve request dropped: sender player id unresolved") end
                         return
                     end
 
                     local drop = gate(guidStr(senderCtx.playerUId), reqId)
                     if drop then
-                        if opcode == OP_EVOLVE then Log("Evolve request dropped: " .. drop) end
+                        if isEvolve then
+                            Log("Evolve request dropped: " .. drop)
+                            -- tell the sender: a manual pick racing an
+                            -- invisible auto-send would otherwise vanish
+                            -- with zero feedback (rate limit is per SENDER,
+                            -- not per source)
+                            if drop == "rate-limited" then
+                                pcall(function()
+                                    Role.chat(senderCtx,
+                                        "Evolve request dropped (busy) - try again in a moment")
+                                end)
+                            end
+                        end
                         return
                     end
 
-                    if opcode == OP_EVOLVE then
+                    if isEvolve then
                         pendingPairIndex = pairIndex
-                        Log(string.format("Evolve request received (reqId %d, option %d)", reqId, pairIndex))
+                        pendingFreeOnly = (opcode == OP_EVOLVE_FREE)
+                        Log(string.format("Evolve request received (reqId %d, option %d%s)",
+                            reqId, pairIndex, pendingFreeOnly and ", free-only" or ""))
                     end
                 end)
             end,
@@ -229,8 +256,10 @@ function NetChannel.initHost(handler)
                 pcall(function()
                     local pairIndex = pendingPairIndex
                     local restore = pendingRestore
+                    local freeOnly = pendingFreeOnly
                     pendingPairIndex = nil
                     pendingRestore = nil
+                    pendingFreeOnly = nil
                     if pairIndex == nil and restore == nil then return end
 
                     -- fresh holder from the POST-hook's own self (survives here,
@@ -269,7 +298,7 @@ function NetChannel.initHost(handler)
                         -- failure reason to the requester AND log it server-side,
                         -- so a rejected evolve leaves a trace even when the chat
                         -- channel does not render on the client
-                        local ok, msg = handler(senderCtx, pairIndex)
+                        local ok, msg = handler(senderCtx, pairIndex, freeOnly)
                         if not ok then
                             Log("Evolve rejected: " .. tostring(msg or "no reason given"))
                             if msg then Role.chat(senderCtx, msg) end

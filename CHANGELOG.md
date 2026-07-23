@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [1.3.9] - 2026-07-23 (community build, with the author's permission)
+
+### Added
+
+- Auto-evolve (`autoEvolve` in `scripts\config.lua`, on by default): a summoned Pal now evolves on its own - no radial prompt, no F2 confirm - the moment every gate passes (level, conditions, alpha form) and the evolution is completely free: no stone and no materials. Costed evolutions never fire on their own and keep the usual prompt flows, so with the default `requireStone = true` nothing changes until evolutions are made free (`requireStone = false`, or a free custom tree). When several free targets are eligible at once the first in map order wins; pick manually through the radial menu before the poller fires (checks every 5 seconds by default) if you want a different branch - auto-evolve always yields for a few seconds after any manual F2 press or radial pick, and while an F2 confirm is armed. Works in single player, co-op and on dedicated servers: each client checks its own Pal and asks the host, and the request is flagged free-only, so a host whose cost config differs rejects it instead of silently charging stones. Failed or rejected attempts back off exponentially. All keys of both new sections can be overridden from `config_user.lua`.
+- Transformation protection (`evolveProtection` in `scripts\config.lua`, on by default): an evolving Pal can no longer die mid-transformation. The staging always froze the Pal but left it damageable, and no stage checked for death - in combat, a kill during the dissolve read as a successful despawn, and the freshly revealed form could be shot down during the grow. The Pal (old body, the actor-less gap, and the new body alike) is now undamageable for the whole window, from the very first frame, and its HP is re-topped throughout. On every path where the world still exists the window closes cleanly; an evolution that actually happened additionally ends with a final full heal (aborted attempts skip that heal, so aborting is never a free heal on top of the refund).
+
+### Notes
+
+- Evolving mid-combat was never blocked by the mod (the `inCombat` condition even requires it for some custom pairs) - it was just lethal to attempt. With the protection window it is now safe: hold 4 and pick Evolve, press F2 twice, or let auto-evolve trigger a free evolution the moment its conditions hold, fight raging or not.
+- Mixed versions: joining a stock 1.3.8 server with this build shows the usual version-mismatch notice (harmless - the wire protocol is unchanged), and auto-evolve requests are simply ignored by a 1.3.8 host. Manual evolution works as before.
+
 ## [1.3.8] - 2026-07-22
 
 ### Fixed

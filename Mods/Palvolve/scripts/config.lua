@@ -23,7 +23,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.3.8",
+    modVersion = "1.3.9",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -55,6 +55,21 @@ local Config = {
                                -- element layer (its base layer still runs)
     },
 
+    -- Transformation protection: an evolving pal cannot die while the
+    -- sequence runs. The staging freezes the pal but leaves it damageable,
+    -- and no stage checks for death - mid-combat a kill during the dissolve
+    -- reads as a despawn, and the new form can be shot down mid-reveal. While
+    -- the window is open the current actor (old body, then the freshly
+    -- spawned target body) is flagged undamageable and the individual's HP is
+    -- re-topped on a short pump; the window closes with one final full heal,
+    -- so an evolution always ends at full HP even under fire.
+    evolveProtection = {
+        enabled = true,
+        healPumpMs = 250,       -- HP re-top + flag re-assert interval
+        maxWindowSeconds = 90,  -- hard deadline backstop; every normal
+                                -- sequence end releases much earlier
+    },
+
     -- Layered grand finale at the reveal (finale_recipes.lua + finale.lua)
     finale = {
         style = "layered",     -- "layered" | "legacy" (legacy = the old
@@ -67,6 +82,25 @@ local Config = {
     confirmKey = "F2",
     confirmWindowSeconds = 10,
     debounceSeconds = 0.5,
+
+    -- Auto-evolve: the summoned pal evolves on its own - no radial prompt, no
+    -- F2 confirm - the moment every gate passes (level, conditions, alpha
+    -- form) AND the evolution is completely free: no stone and no materials,
+    -- i.e. the resolved cost list is empty. Costed pairs never auto-fire, so
+    -- with the default requireStone=true this stays inert until evolutions
+    -- are made free. When several free targets are eligible at once the first
+    -- in map order wins (evolutions sort before adaptations) - use the radial
+    -- menu for a manual pick before the poller fires. Works mid-combat; the
+    -- transformation itself is covered by evolveProtection below.
+    autoEvolve = {
+        enabled = true,
+        intervalSeconds = 5,   -- how often the summoned pal is re-checked
+        cooldownSeconds = 30,  -- per-individual spacing between attempts; kept
+                               -- above the worst-case ~26s dedicated-server
+                               -- presentation so chained free evolutions can
+                               -- never overlap the previous reveal (failed
+                               -- attempts additionally back off exponentially)
+    },
 
     -- Multiplayer request channel (host-side limits per requesting player)
     net = {
@@ -1582,6 +1616,24 @@ if user then
     if type(user.costs) == "table" then
         for _, k in ipairs({ "enabled", "slots", "minRate", "countScale", "maxCount" }) do
             if user.costs[k] ~= nil then Config.costs[k] = user.costs[k] end
+        end
+    end
+    if type(user.autoEvolve) == "table" then
+        -- booleans coerced like eggFilter/requireStone above; the numeric
+        -- keys are tonumber-guarded where they are consumed
+        if user.autoEvolve.enabled ~= nil then
+            Config.autoEvolve.enabled = user.autoEvolve.enabled == true
+        end
+        for _, k in ipairs({ "intervalSeconds", "cooldownSeconds" }) do
+            if user.autoEvolve[k] ~= nil then Config.autoEvolve[k] = user.autoEvolve[k] end
+        end
+    end
+    if type(user.evolveProtection) == "table" then
+        if user.evolveProtection.enabled ~= nil then
+            Config.evolveProtection.enabled = user.evolveProtection.enabled == true
+        end
+        for _, k in ipairs({ "healPumpMs", "maxWindowSeconds" }) do
+            if user.evolveProtection[k] ~= nil then Config.evolveProtection[k] = user.evolveProtection[k] end
         end
     end
     print(string.format("[Palvolve] user config loaded (%d pairs, %s)\n", #Config.map, tostring(userSource)))

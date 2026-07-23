@@ -339,6 +339,123 @@ local function completeOtomoActivation(palActor)
     pcall(function() palActor.CharacterMovement:SetMovementMode(3, 0) end)
 end
 
+-- ------------------------------------------------------- damage protection
+
+-- Damage protection for the transformation window (Config.evolveProtection).
+-- The staging freezes the pal (AI + movement off) but leaves it DAMAGEABLE,
+-- and no stage checks for death: mid-combat, a kill during the dissolve reads
+-- as a successful despawn, and the revealed new form can be shot down through
+-- the whole grow/hold. While a window is open, the protected individual's
+-- CURRENT body - re-derived from the holder every tick and identity-checked,
+-- which carries the protection across the old body, the actor-less gap and
+-- the freshly spawned target body - is flagged undamageable, and the
+-- individual's HP is re-topped as a second layer for any damage path that
+-- ignores the actor flag. Closing restores damageability; the final full
+-- heal happens only when the species swap actually committed, so an ABORTED
+-- evolution does not hand out a free heal on top of the refund (the pump may
+-- already have topped it up while the window was open - unavoidable for a
+-- heal-based damage floor).
+--
+-- One instance per performEvolution run, registered per individual: on a
+-- dedicated server the sequence lock is released right after the swap while
+-- the presentation continues, so a chained follow-up evolution of the SAME
+-- pal can start while the previous window still runs. The new window
+-- supersedes the old one WITHOUT a restore (it re-flags the same actor
+-- synchronously below), so no damageable gap opens and a late closer of the
+-- superseded run can no longer punch a hole into the live window.
+local activeProtections = {}
+
+local function startProtection(param, holder, key, label)
+    local cfg = Config.evolveProtection or {}
+    if cfg.enabled == false then return nil end
+    local prot = { active = true, swapCommitted = false }
+    local startedAt = os.clock()
+    local maxS = tonumber(cfg.maxWindowSeconds) or 90
+    local pumpMs = math.floor(math.max(100, tonumber(cfg.healPumpMs) or 250))
+    local lastActor = nil
+    local pkey = key
+    if not pkey or pkey == "" then pkey = individualKey(param) end
+
+    local prev = activeProtections[pkey]
+    if prev then prev.active = false end -- supersede, deliberately no restore
+    activeProtections[pkey] = prot
+
+    -- AActor-level flag; Palworld's own damage pipeline sits above it, hence
+    -- the HP pump as the guaranteed layer underneath
+    local function setDamageable(a, damageable)
+        if not (a and a:IsValid()) then return end
+        pcall(function() a:SetCanBeDamaged(damageable) end)
+        pcall(function() a.bCanBeDamaged = damageable end)
+    end
+
+    -- the protected individual's current body ONLY: during the respawn gap
+    -- the player can summon a DIFFERENT pal (the summon key is not blocked),
+    -- and that one must never be flagged or restored by this window
+    local function currentActor()
+        local a = nil
+        pcall(function()
+            if holder and holder:IsValid() then a = holder:TryGetSpawnedOtomo() end
+        end)
+        if not (a and a:IsValid()) then return nil end
+        local ap = paramOf(a)
+        if not (ap and ap:IsValid()) then return nil end
+        if individualKey(ap) ~= pkey then return nil end
+        return a
+    end
+
+    local function pumpOnce()
+        local a = currentActor()
+        if a then
+            -- re-assert every tick: cheap, and survives both the actor
+            -- churn (old body -> new body) and anything that resets the
+            -- flag during activation
+            setDamageable(a, false)
+            lastActor = a
+        end
+        pcall(function()
+            if param and param:IsValid() then param:FullRecoveryHP() end
+        end)
+    end
+
+    -- restore=false: the world (or the requester's holder) is tearing down -
+    -- end the window without touching anything the dying side owns (same
+    -- rule as abandonOnTeardown)
+    function prot.stop(restore)
+        if not prot.active then return end
+        prot.active = false
+        if activeProtections[pkey] == prot then activeProtections[pkey] = nil end
+        if not restore then return end
+        local a = currentActor()
+        if a then setDamageable(a, true) end
+        if lastActor and lastActor ~= a then setDamageable(lastActor, true) end
+        if prot.swapCommitted then
+            pcall(function() if param and param:IsValid() then param:FullRecoveryHP() end end)
+        end
+    end
+
+    -- one synchronous pump before the loop: LoopAsync first fires only AFTER
+    -- pumpMs, and the pal must never sit exposed through that first interval
+    -- (every startProtection caller runs on the game thread)
+    pumpOnce()
+
+    LoopAsync(pumpMs, function()
+        if not prot.active then return true end
+        ExecuteInGameThread(function()
+            if not prot.active then return end
+            -- backstop only: every regular sequence end already stops the
+            -- window; this catches a leaked one (e.g. lost callback)
+            if (os.clock() - startedAt) > maxS then
+                Log(string.format("Protection window deadline hit (%s) - releasing", tostring(label)))
+                prot.stop(true)
+                return
+            end
+            pumpOnce()
+        end)
+        return not prot.active
+    end)
+    return prot
+end
+
 -- ---------------------------------------------------------------- IV bonus
 
 local TALENT_FIELDS = { "Talent_HP", "Talent_Melee", "Talent_Shot", "Talent_Defense" }
@@ -481,6 +598,12 @@ local pending = nil
 -- the pair a connected client last requested over the net channel, so the
 -- host's success ack can drive the local reveal (Evolution.playRemoteReveal)
 local lastRemotePair = nil
+
+-- last moment the player manually reached for evolution (F2 or a radial
+-- pick); the auto-evolve poller yields to manual interaction for a few
+-- seconds so an invisible auto-send can never eat the per-sender net rate
+-- budget out from under the player's own pick
+local lastManualActionAt = 0
 -- Global sequence lock: never two evolutions in parallel. A watchdog aborts a
 -- stuck sequence once its per-run budget (derived from the configured phase
 -- timings) has elapsed, in case an error path ever leaks the lock.
@@ -530,7 +653,9 @@ end
 
 -- Only one own pal can be summoned at a time, so the otomo holder is the
 -- authoritative source (a FindAllOf scan would also hit ghost actors).
-local function findEligibleFor(playerCtx)
+-- requireFree additionally skips every pair whose resolved cost list is
+-- non-empty (the auto-evolve poller only ever fires free evolutions).
+local function findEligibleFor(playerCtx, requireFree)
     local holder = findHolderFor(playerCtx, nil)
     if not holder then return nil end
     local actor = nil
@@ -558,11 +683,18 @@ local function findEligibleFor(playerCtx)
         else
             local condOk, unmet = Conditions.evaluate(cand, condCtx)
             if condOk then
-                pair = cand
-                pairIndex = i
-                break
+                if requireFree and #Costs.resolve(cand, level, holder) > 0 then
+                    -- log-only reason: the sole requireFree caller (the
+                    -- auto-evolve poller) stays silent in chat
+                    firstReason = firstReason or "free evolutions only: every eligible option has a cost"
+                else
+                    pair = cand
+                    pairIndex = i
+                    break
+                end
+            else
+                firstReason = firstReason or I18n.msg("needsConditions", palDisplayName(cand.to), unmet)
             end
-            firstReason = firstReason or I18n.msg("needsConditions", palDisplayName(cand.to), unmet)
         end
     end
     if not pair then
@@ -594,6 +726,15 @@ local function performEvolution(p)
     -- watchdog), every still-pending async callback of THIS run bails out
     -- instead of mutating a finished or foreign sequence.
     local seq = { done = false }
+
+    -- Damage protection for the whole transformation window. finishOk must
+    -- NOT close it headless: there the lock is released right after the swap
+    -- while the exposed presentation continues, so the MP state machine's
+    -- exit sites (and the window's own deadline) own the close instead.
+    local prot = startProtection(param, holder, p.key, pair.from .. ">" .. pair.to)
+    local function stopProtection(restore)
+        if prot then prot.stop(restore) end
+    end
 
     -- Capture starting state (diagnostics + snapshot data + in-place staging)
     local level, nickname = 0, ""
@@ -703,6 +844,9 @@ local function performEvolution(p)
         if seq.done then return end
         seq.done = true
         currentAbort = nil
+        -- headless: the MP presentation (and the exposure) continues past
+        -- this point - its exit sites close the protection window instead
+        if not headless then stopProtection(true) end
         sequenceRunning = false
     end
     local function finishAbort()
@@ -710,6 +854,7 @@ local function performEvolution(p)
         seq.done = true
         currentAbort = nil
         pcall(function() fx.cleanup(ctx) end)
+        stopProtection(true)
         refundCost("evolution aborted")
         sequenceRunning = false
     end
@@ -797,6 +942,7 @@ local function performEvolution(p)
         seq.done = true
         currentAbort = nil
         pcall(function() fx.cleanup(ctx) end)
+        stopProtection(false) -- dying world: end the window, touch nothing
         sequenceRunning = false
         Log("Left the world mid-evolution - sequence abandoned")
     end
@@ -902,6 +1048,9 @@ local function performEvolution(p)
         if txn then txn.commit() end
         applyIvBonus(param)
         pcall(function() param:FullRecoveryHP() end)
+        -- from here on the evolution HAPPENED: the protection window's final
+        -- heal on close is legitimate (pre-swap aborts skip it)
+        if prot then prot.swapCommitted = true end
         refreshWorkSuitability(param, playerCtx, actor)
 
         -- Snapshot only AFTER a successful swap (no phantom rollback entries);
@@ -970,6 +1119,7 @@ local function performEvolution(p)
                     -- committed and the lock was released at finishOk).
                     if not (holder and holder:IsValid() and pcSender and pcSender:IsValid()) then
                         Log("[mpseq] requester left mid-sequence - aborting server presentation")
+                        stopProtection(false) -- holder torn down: touch nothing
                         watcherDone = true
                         return
                     end
@@ -995,12 +1145,17 @@ local function performEvolution(p)
                             Log("[mpseq] fresh actor -> activate")
                         elseif (os.clock() - (spawnedAt or 0)) > 5 then
                             Log("[mpseq] reload produced no new actor (timeout)")
+                            stopProtection(true)
                             watcherDone = true
                         end
                     elseif phase == "activate" then
                         local cand = nil
                         pcall(function() cand = handle:TryGetIndividualActor() end)
-                        if not (cand and cand:IsValid()) then watcherDone = true return end
+                        if not (cand and cand:IsValid()) then
+                            stopProtection(true)
+                            watcherDone = true
+                            return
+                        end
                         -- Read the new pal's SCALED COLLISION capsule - the
                         -- engine's grounding measure (~30 for most
                         -- species). The mesh-space
@@ -1123,18 +1278,24 @@ local function performEvolution(p)
                                     -- and do not attempt an unfreeze on it
                                     if not (holder and holder:IsValid()) then
                                         Log("[mpseq] requester left during reveal hold - releasing")
+                                        stopProtection(false) -- holder torn down: touch nothing
                                         held = true
                                         return true
                                     end
                                     local na = nil
                                     pcall(function() na = holder:TryGetSpawnedOtomo() end)
-                                    if not (na and na:IsValid()) then held = true; return true end
+                                    if not (na and na:IsValid()) then
+                                        stopProtection(true)
+                                        held = true
+                                        return true
+                                    end
                                     if (os.clock() - holdStart) < 6.2 then
                                         if isAiActive(na) then setRevealFrozen(na, true) end
                                         return false
                                     end
                                     held = true
                                     setRevealFrozen(na, false)
+                                    stopProtection(true)
                                     return true
                                 end)
                             end
@@ -1147,6 +1308,7 @@ local function performEvolution(p)
                             local na = holder:TryGetSpawnedOtomo()
                             if na and na:IsValid() then setRevealFrozen(na, false) end
                         end)
+                        stopProtection(true)
                     end
                 end)
                 return watcherDone
@@ -1522,6 +1684,7 @@ function Evolution.check()
         Log(I18n.msg("noLocalPlayer"))
         return
     end
+    lastManualActionAt = os.clock()
     -- drop an expired confirm: a stale pending otherwise suppresses the
     -- eligibility reason messages below
     if pending and (os.clock() - pending.armedAt) > Config.confirmWindowSeconds then
@@ -1564,6 +1727,9 @@ function Evolution.check()
                 -- re-derives and consumes authoritatively
                 if not remoteTransmitReady(playerCtx) then return end
                 pending = nil
+                -- the host-driven local re-play reads this for the element
+                -- staging and the announced name (same as executeOption)
+                lastRemotePair = pair
                 NetChannel.sendEvolve(playerCtx, pairIndex or 0)
             end
             return
@@ -1695,7 +1861,9 @@ end
 -- the requesting player's context; caller-supplied data is only the pair
 -- NAMES, never handles. Serves the in-process path (standalone/listen host)
 -- and decoded network requests. Returns ok, message.
-local function handleEvolveRequest(playerCtx, fromId, toId)
+-- freeOnly marks a client's auto-evolve request: it may not consume anything,
+-- so a non-empty host-resolved cost list is rejected instead of charged.
+local function handleEvolveRequest(playerCtx, fromId, toId, freeOnly)
     if lockBusy() then
         return false, I18n.msg("evolutionRunning")
     end
@@ -1738,10 +1906,21 @@ return false, I18n.msg("selectionOutdated", palDisplayName(id), palDisplayName(f
         else
             local condOk, unmet = Conditions.evaluate(cand, condCtx)
             if condOk then
-                pair = cand
-                break
+                -- freeOnly must mirror findEligibleFor's requireFree gate
+                -- INSIDE the candidate loop: with either/or variants a
+                -- costed sibling can precede the free one the client
+                -- actually picked, and rejecting here would break MP
+                -- auto-evolve on configs that work fine in SP
+                if freeOnly and #Costs.resolve(cand, level, holder) > 0 then
+                    failReason = failReason
+                        or "Auto-evolve skipped: this evolution has a cost on the server"
+                else
+                    pair = cand
+                    break
+                end
+            else
+                failReason = failReason or I18n.msg("needsConditions", palDisplayName(cand.to), unmet)
             end
-            failReason = failReason or I18n.msg("needsConditions", palDisplayName(cand.to), unmet)
         end
     end
     if not pair then
@@ -1750,6 +1929,10 @@ return false, I18n.msg("selectionOutdated", palDisplayName(id), palDisplayName(f
     -- fresh cost pre-check for a readable message; the transaction inside
     -- performEvolution is the authoritative consume
     local costList = Costs.resolve(pair, level, holder)
+    if freeOnly and #costList > 0 then
+        -- belt over the loop gate above: an auto request may never charge
+        return false, "Auto-evolve skipped: this evolution has a cost on the server"
+    end
     local costOk, missing = Costs.check(playerCtx, costList)
     if not costOk then
         return false, I18n.msg("couldEvolveMissing",
@@ -1772,7 +1955,7 @@ end
 -- host re-derives the pair from ITS OWN config at that index and hands off
 -- to the fully-revalidating handleEvolveRequest. Returns ok, message (the
 -- message is chatted back to the requester).
-local function handleEvolveByIndex(playerCtx, pairIndex)
+local function handleEvolveByIndex(playerCtx, pairIndex, freeOnly)
     local holder = findHolderFor(playerCtx, nil)
     local actor = nil
     if holder then pcall(function() actor = holder:TryGetSpawnedOtomo() end) end
@@ -1787,7 +1970,7 @@ local function handleEvolveByIndex(playerCtx, pairIndex)
     if not pair then
         return false, I18n.msg("optionUnavailable")
     end
-    local ok, msg = handleEvolveRequest(playerCtx, baseId, pair.to)
+    local ok, msg = handleEvolveRequest(playerCtx, baseId, pair.to, freeOnly)
     if ok then
         return true, I18n.msg("evolvingInto", palDisplayName(pair.to))
     end
@@ -1799,6 +1982,7 @@ end
 -- fresh handles and re-validates.
 function Evolution.executeOption(opt)
     if not (opt and opt.pair) then return end
+    lastManualActionAt = os.clock()
     local playerCtx = Role.localPlayerCtx()
     -- the option was greyed out in the wheel (missing materials, too low a
     -- level, no Alpha form): the reason goes to the player chat, not
@@ -2027,6 +2211,89 @@ function Evolution.onNetSignal(kind)
     end
 end
 
+-- ---------------------------------------------------------------- auto-evolve
+
+-- Config-gated poller (Config.autoEvolve): evolves the local player's
+-- summoned pal without any prompt the moment every gate passes AND the
+-- evolution is completely free (findEligibleFor's requireFree gate - an
+-- empty resolved cost list). Costed pairs never auto-fire; they keep the
+-- radial/F2 prompt flows. Runs on the player's own machine only, exactly
+-- like the confirm keybind: a dedicated server has no local player, and
+-- every connected client polls its own pal and requests over the net -
+-- flagged free-only, so a host with different cost config rejects instead
+-- of silently charging (see handleEvolveRequest).
+local autoAttemptAt = {} -- individualKey -> { t, id, tries }
+
+local function autoEvolveTick()
+    local cfg = Config.autoEvolve or {}
+    if ServerCheck.blocked() then return end
+    if lockBusy() then return end
+    -- yield to the player: never race a manual F2/radial interaction (the
+    -- per-sender net rate budget must stay theirs), never fire while an F2
+    -- confirm is armed, and never while a remote reveal is still playing
+    -- (a second 'start' signal would be swallowed by remoteRevealBusy).
+    -- The busy check mirrors the start-handler's 20s staleness escape: a
+    -- lost 'reveal' signal must not disable auto-evolve for the session.
+    if Evolution.isArmed() then return end
+    if remoteRevealBusy and (os.clock() - remoteRevealStart) < 20 then return end
+    if (os.clock() - lastManualActionAt) < 10 then return end
+    local playerCtx = Role.localPlayerCtx()
+    if not playerCtx then return end
+    local authority = Role.hasWorldAuthority()
+    -- connected client: transmit only to a CONFIRMED Palvolve host. During
+    -- the join-greet window an auto-fire would vanish silently on a vanilla
+    -- host - the exact half-working state servercheck exists to prevent.
+    if not authority and not ServerCheck.remoteReady() then return end
+    local actor, param, pair, level, holder, isAlpha, pairIndex =
+        findEligibleFor(playerCtx, true)
+    if not actor then return end
+    local key = individualKey(param)
+    local now = os.clock()
+    local cd = math.max(1, tonumber(cfg.cooldownSeconds) or 30)
+    -- per-individual spacing with backoff: if the species has NOT changed
+    -- since the last attempt, that attempt failed or was rejected (e.g.
+    -- host-side condition or cost-config skew) - double the wait each time,
+    -- capped, so a standing rejection cannot spam the host or the chat
+    local entry = autoAttemptAt[key]
+    if entry then
+        local wait = cd
+        if entry.id == pair.from then
+            -- never below the base cooldown: with a large user cooldown the
+            -- 300s cap must not turn the failure path into a SPEED-UP
+            wait = math.max(cd, math.min(300, cd * (2 ^ math.min(entry.tries - 1, 8))))
+        end
+        if (now - entry.t) < wait then return end
+    end
+    -- prune before insert so a long session cannot grow the table unbounded
+    local pruneAfter = math.max(900, cd * 4)
+    for k, e in pairs(autoAttemptAt) do
+        if (now - e.t) > pruneAfter then autoAttemptAt[k] = nil end
+    end
+    autoAttemptAt[key] = {
+        t = now, id = pair.from,
+        tries = (entry and entry.id == pair.from) and (entry.tries + 1) or 1,
+    }
+    if authority then
+        Log(string.format("Auto-evolve: %s -> %s (Lv %d, free)", pair.from, pair.to, level))
+        local started = performEvolution({ actor = actor, param = param, pair = pair,
+            holder = holder, key = key, isAlpha = isAlpha, playerCtx = playerCtx })
+        if started then
+            Role.chat(playerCtx, I18n.msg("evolvingInto", palDisplayName(pair.to)))
+        end
+    else
+        -- fire-and-forget, like the radial path: the host re-derives and
+        -- re-validates everything from the option index (and, for this
+        -- free-flagged opcode, additionally refuses to consume anything);
+        -- a rejection comes back as a private chat line
+        Log(string.format("Auto-evolve request: %s -> %s (option %d)",
+            pair.from, pair.to, pairIndex or 0))
+        -- the host-driven local re-play reads this for the element staging
+        -- and the announced name (same as executeOption)
+        lastRemotePair = pair
+        NetChannel.sendEvolve(playerCtx, pairIndex or 0, true)
+    end
+end
+
 function Evolution.rollbackLast(playerCtx)
     local function say(msg)
         Log(msg)
@@ -2133,8 +2400,8 @@ function Evolution.init()
     -- and run them through the fully-revalidating index handler. The hook
     -- fires only where the game routes _ToServer RPCs (the authority); on a
     -- pure client it registers but never fires.
-    NetChannel.initHost(function(senderCtx, pairIndex)
-        return handleEvolveByIndex(senderCtx, pairIndex)
+    NetChannel.initHost(function(senderCtx, pairIndex, freeOnly)
+        return handleEvolveByIndex(senderCtx, pairIndex, freeOnly)
     end)
 
     -- client side of the net channel: the host drives the presentation with
@@ -2156,6 +2423,33 @@ function Evolution.init()
                 if not ok then Log("check FAIL: " .. tostring(err)) end
             end)
         end)
+
+        -- auto-evolve poller: player-side only, same reasoning as the
+        -- keybind - a dedicated server has no local player, and each
+        -- connected client polls its own summoned pal. Idle ticks stay OFF
+        -- the game thread (house rule: forever-churned transient
+        -- ExecuteInGameThread refs are what UE4SS's callback GC occasionally
+        -- frees while still scheduled) - the pre-checks below are pure Lua.
+        local autoCfg = Config.autoEvolve or {}
+        if autoCfg.enabled then
+            local intervalMs = math.floor(math.max(1000,
+                (tonumber(autoCfg.intervalSeconds) or 5) * 1000))
+            LoopAsync(intervalMs, function()
+                -- ServerCheck settles "local"/"remote" only once a world is
+                -- entered and classified: at the title screen and during a
+                -- join's resolving window nothing enters the game thread
+                local st = ServerCheck.getStatus()
+                if st ~= "local" and st ~= "remote" then return false end
+                if sequenceRunning then return false end
+                ExecuteInGameThread(function()
+                    local ok, err = pcall(autoEvolveTick)
+                    if not ok then Log("auto-evolve FAIL: " .. tostring(err)) end
+                end)
+                return false
+            end)
+            Log(string.format("auto-evolve armed (every %gs, free evolutions only)",
+                intervalMs / 1000))
+        end
     end
 
     -- Level-up notification: fires ONCE per individual and target once the
