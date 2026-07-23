@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-07-23 (community build, with the author's permission)
+
+### Changed
+
+- Evolution info moved to the Palpedia (`palpediaEvolutions` in `scripts\config.lua`, on by default): every species entry now lists what it evolves into and what each target needs - level, conditions, and costs priced at the pair's minimum level (the Palpedia shows species, not individuals). The block renders over the detail card and refreshes as you browse entries; position is adjustable, and it fails closed like every UI feature here.
+- The per-pal status-page block from 1.4.1 (`statusEvolutions`) is superseded and now OFF by default - flip it back on if you want both surfaces.
+
 ## [1.4.1] - 2026-07-23 (community build, with the author's permission)
 
 ### Added

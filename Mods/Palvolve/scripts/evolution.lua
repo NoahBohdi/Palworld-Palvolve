@@ -2994,6 +2994,52 @@ function Evolution.describeEvolutionsFor(param)
     return nil
 end
 
+-- Species-level readout for the Palpedia (palpedia.lua): same line format
+-- as describeEvolutionsFor but keyed by CharacterID string - there is no
+-- individual, so costs are priced at each pair's own minimum level and
+-- alpha-form notes do not apply (Paldex entries are base species).
+function Evolution.describeEvolutionsForSpecies(rawId)
+    if type(rawId) ~= "string" or rawId == "" or rawId == "None" then return nil end
+    local okAll, result = pcall(function()
+        local id = baseCharacterId(rawId)
+        local pairList = Config.findPairs(id)
+        if not pairList or #pairList == 0 then return nil end
+        local worldCtx = nil
+        pcall(function() worldCtx = findHolderFor(Role.localPlayerCtx(), nil) end)
+        local order, byTarget = {}, {}
+        for _, pair in ipairs(pairList) do
+            local minLv = math.floor(tonumber(pair.minLevel) or 1)
+            local reqs = { string.format("Lv %d", minLv) }
+            local condText = Conditions.describe(pair)
+            if condText then table.insert(reqs, condText) end
+            pcall(function()
+                if worldCtx then
+                    local costList = Costs.resolve(pair, minLv, worldCtx)
+                    if #costList > 0 then
+                        table.insert(reqs, Costs.describe(costList))
+                    end
+                end
+            end)
+            local entry = table.concat(reqs, ", ")
+            local bucket = byTarget[pair.to]
+            if bucket then
+                table.insert(bucket, entry)
+            else
+                byTarget[pair.to] = { entry }
+                table.insert(order, pair.to)
+            end
+        end
+        local lines = {}
+        for _, to in ipairs(order) do
+            table.insert(lines, string.format("%s: %s",
+                palDisplayName(to), table.concat(byTarget[to], I18n.msg("orJoiner"))))
+        end
+        return lines
+    end)
+    if okAll then return result end
+    return nil
+end
+
 function Evolution.init()
     loadSnapshots()
 

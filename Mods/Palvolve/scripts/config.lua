@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.4.1",
+    modVersion = "1.4.2",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -155,10 +155,25 @@ local Config = {
     -- Covers BOTH pal-detail screens: the standalone status overlay and the
     -- main menu's Party tab. Default position is the free centre-bottom
     -- area under the pal model (1920x1080 design space).
+    -- SUPERSEDED by palpediaEvolutions below (off by default; flip back on
+    -- if you also want the block on the per-pal detail screens).
     statusEvolutions = {
-        enabled = true,
+        enabled = false,
         x = 820,         -- left edge of the block
         y = 840,         -- top edge of the block
+        lineHeight = 26, -- vertical spacing per line
+        maxLines = 8,    -- header + up to 7 targets
+    },
+
+    -- Evolution info on the Palpedia: every species entry lists what it
+    -- evolves into and what each target needs (level, conditions, and costs
+    -- priced at the pair's minimum level - the Paldex shows species, not
+    -- individuals). The block renders over the detail card (right half);
+    -- nudge x/y per resolution. Cosmetic, fails closed.
+    palpediaEvolutions = {
+        enabled = true,
+        x = 1180,        -- left edge of the block (1920x1080 design space)
+        y = 300,         -- top edge of the block
         lineHeight = 26, -- vertical spacing per line
         maxLines = 8,    -- header + up to 7 targets
     },
@@ -1693,6 +1708,16 @@ if user then
         for _, k in ipairs({ "x", "y", "lineHeight", "maxLines" }) do
             if user.statusEvolutions[k] ~= nil then
                 Config.statusEvolutions[k] = user.statusEvolutions[k]
+            end
+        end
+    end
+    if type(user.palpediaEvolutions) == "table" then
+        if user.palpediaEvolutions.enabled ~= nil then
+            Config.palpediaEvolutions.enabled = user.palpediaEvolutions.enabled == true
+        end
+        for _, k in ipairs({ "x", "y", "lineHeight", "maxLines" }) do
+            if user.palpediaEvolutions[k] ~= nil then
+                Config.palpediaEvolutions[k] = user.palpediaEvolutions[k]
             end
         end
     end

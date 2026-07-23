@@ -80,6 +80,18 @@ if Evolution and not Role.isDedicated() then
     end
 end
 
+-- Palpedia evolutions (species entry: targets + requirements)
+if Evolution and not Role.isDedicated() then
+    local okDex, errDex = pcall(function()
+        require("palpedia").init({
+            describeSpecies = Evolution.describeEvolutionsForSpecies,
+        })
+    end)
+    if not okDex then
+        Log("palpedia integration failed to load: " .. tostring(errDex))
+    end
+end
+
 -- Egg filter (config-gated inside)
 local okEgg, errEgg = pcall(function()
     require("eggfilter").init()
