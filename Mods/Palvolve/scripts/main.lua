@@ -100,6 +100,17 @@ if not okEgg then
     Log("egg filter failed to load: " .. tostring(errEgg))
 end
 
+-- Wild level limit (config-gated inside): a wild pal too low-level for its
+-- rolled species is devolved to the stage its level allows (or level-floored)
+-- BEFORE the actor spawns. Authority-side world logic - runs on dedicated
+-- servers too, so it is NOT behind the UI gate.
+local okWild, errWild = pcall(function()
+    require("wildfilter").init()
+end)
+if not okWild then
+    Log("wild level limit failed to load: " .. tostring(errWild))
+end
+
 -- Pal Alchemy Workbench visual (teal tint on the reused medicine bench)
 if not Role.isDedicated() then
     local okBench, errBench = pcall(function()

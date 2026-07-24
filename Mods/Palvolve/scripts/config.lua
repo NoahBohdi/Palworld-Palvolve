@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.4.5",
+    modVersion = "1.4.6",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -249,6 +249,22 @@ local Config = {
     -- their base species while hatching); funchain results stay allowed.
     eggFilter = {
         enabled = true,
+    },
+
+    -- Wild level limit: when a WILD pal rolls a species its level could not
+    -- legitimately have reached (its rolled level is below the minimum the map
+    -- requires to reach that species), the spawn is rewritten BEFORE any actor
+    -- exists. "devolve" (default) spawns it as the chain stage its level does
+    -- allow; "levelFloor" instead raises the level to that species' floor and
+    -- leaves the species alone. Evolution parents always gate; adaptation
+    -- parents gate while includeAdaptations is true (funchain links never do).
+    -- Alphas (BOSS_) are left alone by default. Authority-side (host/server);
+    -- wild pals only (owned pals are never touched).
+    wildLevelLimit = {
+        enabled = true,
+        mode = "devolve",          -- "devolve" | "levelFloor"
+        includeAdaptations = true,
+        exemptAlphas = true,
     },
 
     -- Map schema version; 4 = per-pair conditions
@@ -1760,6 +1776,23 @@ if user then
         end
         if type(user.primedPals.environmentChance) == "table" then
             Config.primedPals.environmentChance = user.primedPals.environmentChance
+        end
+    end
+    if type(user.wildLevelLimit) == "table" then
+        -- booleans coerced like the sections above
+        if user.wildLevelLimit.enabled ~= nil then
+            Config.wildLevelLimit.enabled = user.wildLevelLimit.enabled == true
+        end
+        if user.wildLevelLimit.includeAdaptations ~= nil then
+            Config.wildLevelLimit.includeAdaptations = user.wildLevelLimit.includeAdaptations == true
+        end
+        if user.wildLevelLimit.exemptAlphas ~= nil then
+            Config.wildLevelLimit.exemptAlphas = user.wildLevelLimit.exemptAlphas == true
+        end
+        if user.wildLevelLimit.mode ~= nil then
+            -- validate to the two allowed strings; anything else -> "devolve"
+            Config.wildLevelLimit.mode =
+                (user.wildLevelLimit.mode == "levelFloor") and "levelFloor" or "devolve"
         end
     end
     print(string.format("[Palvolve] user config loaded (%d pairs, %s)\n", #Config.map, tostring(userSource)))

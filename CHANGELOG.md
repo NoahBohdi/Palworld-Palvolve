@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.4.6] - 2026-07-24 (community build, with the author's permission)
+
+### Added
+
+- Wild level limit (`wildLevelLimit` in `scripts\config.lua`, on by default): a wild Pal can no longer spawn as a species its level could not legitimately have reached. When the spawn lottery rolls, say, a level 12 Direhowl in a world where Direhowl requires level 30, the spawn is rewritten **before the Pal ever exists** into the chain stage its level does allow - so low-level zones now show you base forms (which Primed Pals can then evolve in front of you), and meeting an evolved form in the wild actually means something about its level. The default `mode = "devolve"` picks the right chain stage; `mode = "levelFloor"` instead keeps the species and raises its level to the minimum the map requires. Evolution requirements always gate; Adaptation requirements gate too unless `includeAdaptations = false`; joke-evolution (funchain) links never do. Alphas are left untouched by default (`exemptAlphas`), owned Pals and hatched eggs are never affected, and the whole thing runs only where the world is simulated (single player, co-op host, dedicated server) - clients just see the result. A custom map whose links form a loop gets a log warning and the affected species are simply left un-gated rather than guessed at.
+
 ## [1.4.5] - 2026-07-23 (community build, with the author's permission)
 
 ### Fixed
