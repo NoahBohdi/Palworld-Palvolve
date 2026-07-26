@@ -316,8 +316,12 @@ function StatusPage.init(evolutionApi)
             function() end,
             function(self, WBPType, Parameter)
                 pcall(function()
+                    -- raw-type probe BEFORE the gate: zero [status] lines on
+                    -- every surface means either the type value or the entry
+                    -- point itself is wrong on this build - this line tells
+                    -- us which (and what the real values are)
+                    if Config.devMode then Log(string.format("[status] ShowCommonUI type=%g", WBPType:get())) end
                     if WBPType:get() ~= MONSTER_DETAIL then return end
-                    if Config.devMode then Log("[status] ShowCommonUI fired (MonsterDetail)") end
                     local dispatch = Parameter:get()
                     if not (dispatch and dispatch:IsValid()) then return end
                     schedule(dispatch.IndividualHandle)
