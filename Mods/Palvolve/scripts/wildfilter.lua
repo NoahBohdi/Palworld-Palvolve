@@ -175,7 +175,8 @@ local function handleSpawn(CharacterID, Level, OwnerPlayerUId)
         local speciesFloor = floorOf(base)
         if level >= speciesFloor then return end
         if mode == "levelFloor" then
-            Level:set(speciesFloor)
+            -- user-map minLevel may be fractional; the param is an int32
+            Level:set(math.floor(speciesFloor))
             rewrites = rewrites + 1
             if Config.devMode then
                 Log(string.format("[wildfilter] level-floored %s lv %g -> %g",
