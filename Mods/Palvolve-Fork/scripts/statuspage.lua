@@ -374,6 +374,38 @@ function StatusPage.init(evolutionApi)
     else
         Log("status page evolutions: no hooks registered - feature inactive")
     end
+
+    -- devMode-only SELECTION CENSUS (2026-07-26): the Party tab provably never
+    -- calls ChangeIndex/OnClickedPalIcon/Initialize - its WBP holds the
+    -- selection index privately and pulls data through pure per-index getters
+    -- (SDK: PalUIStatusModel is all BlueprintPure readers; the callers pass
+    -- the index). This census post-hooks the getter family and logs each
+    -- fn's index TRANSITIONS only (pure getters may be frame-bound - a
+    -- same-index refire never logs), so one browsing session reveals which
+    -- getter uniquely tracks the SELECTED pal vs the party icon strip.
+    -- Best-effort diagnostics: never load-bearing, never counted in
+    -- `registered`, removed once the real trigger ships.
+    if Config.devMode then
+        local censusLast = {}
+        local function regCensus(fn)
+            local ok = pcall(RegisterHook, "/Script/Pal.PalUIStatusModel:" .. fn,
+                function() end,
+                function(self, Index)
+                    pcall(function()
+                        local i = Index:get()
+                        if censusLast[fn] ~= i then
+                            censusLast[fn] = i
+                            Log(string.format("[status-census] %s idx=%g", fn, i))
+                        end
+                    end)
+                end)
+            if not ok then Log("[status-census] " .. fn .. " not hookable") end
+        end
+        regCensus("GetDisplayPalHandle")
+        regCensus("GetDisplayEatingHabits")
+        regCensus("GetDisplayPassiveSkillList")
+        regCensus("GetDisplayCoopActionName")
+    end
 end
 
 return StatusPage
