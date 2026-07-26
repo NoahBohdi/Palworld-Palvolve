@@ -100,6 +100,49 @@ local function guidString(g)
     return string.format("%08X-%08X-%08X-%08X", g.A, g.B, g.C, g.D)
 end
 
+-- Catch-gated technologies (saddles, Pal gear) unlock when a species is CAPTURED, not when
+-- its CharacterID changes - so an evolved form stays locked. The capture record lives in
+-- replicated FastArrays that UE4SS-Lua cannot map; the native companion (dlls/main.dll)
+-- sets it through the game's own _ForServer setters.
+--
+-- FORK: `who` is either a playerCtx (the manual / net / auto paths, which always
+-- have the requesting controller) or an owner uid STRING. The base-camp sweep
+-- only ever holds the latter - it commits a species swap for a pal whose owner
+-- may be offline and has no controller at all - and it must unlock the same
+-- technologies the identical pair unlocks through F2, or the same evolution
+-- would leave the saddle craftable or not depending on which path produced it.
+local nativeMissingLogged = false
+local function unlockCatchTech(targetId, who)
+    if not Config.unlockCatchTech then return end
+
+    -- Without the companion the evolution itself is unaffected: skip quietly, note it once.
+    if type(PalvolveNative_UnlockCaptureRecord) ~= "function" then
+        if not nativeMissingLogged then
+            nativeMissingLogged = true
+            Log("Native companion missing - catch-gated technologies stay locked for this session")
+        end
+        return
+    end
+
+    local uid
+    if type(who) == "string" then
+        uid = who ~= "" and who or nil
+    else
+        pcall(function()
+            if who and who.playerUId then uid = guidString(who.playerUId) end
+        end)
+    end
+
+    local called, ok, msg = pcall(PalvolveNative_UnlockCaptureRecord, targetId, uid)
+    if not called then
+        Log(string.format("Catch-tech unlock errored for %s: %s", tostring(targetId), tostring(ok)))
+    elseif ok then
+        Log(string.format("Catch-tech unlocked for %s (%s)", tostring(targetId), tostring(msg)))
+    else
+        Log(string.format("Catch-tech unlock skipped for %s: %s", tostring(targetId), tostring(msg)))
+    end
+end
+
 local function individualKey(param)
     local key = ""
     pcall(function() key = guidString(param.IndividualId.InstanceId) end)
@@ -1311,6 +1354,9 @@ local function performEvolution(p)
                 and guidString(playerCtx.playerUId) or nil,
         })
         saveSnapshots()
+        -- Always the unprefixed id: the capture record is keyed by EPalTribeID, which has one
+        -- entry per species and none for the BOSS_ (alpha) rows, exactly like the Paldeck.
+        unlockCatchTech(pair.to, playerCtx)
 
         -- Tell the owner, at the one moment that is true on every path: the
         -- species is committed and snapshotted. This single site covers local
@@ -1955,11 +2001,18 @@ end
 -- host we have confirmed runs Palvolve. In the short window right after joining
 -- the host's greet may not have arrived yet, and on a vanilla host the carrier
 -- RPC would be interpreted as a plain otomo selection instead.
-local function remoteTransmitReady(playerCtx)
+--
+-- altMsg (FORK): the REJECTION callers route their reason through the host so it
+-- arrives as a private [SYSTEM] line instead of an attributed one. When the
+-- transmit is unavailable that reason has nowhere else to go, and telling the
+-- player "the server check is pending" instead of "you have no Evolution Stone"
+-- loses the only information they asked for. The pending state stays in the log;
+-- the player gets the actual reason.
+local function remoteTransmitReady(playerCtx, altMsg)
     if ServerCheck.remoteReady() then return true end
     local msg = I18n.msg("serverCheckPending")
     Log(msg)
-    Role.chat(playerCtx, msg)
+    Role.chat(playerCtx, altMsg or msg)
     return false
 end
 
@@ -2005,16 +2058,44 @@ function Evolution.check()
     -- for a readable message; the host re-checks authoritatively.
     local costList = Costs.resolve(pair, level, holder)
     local costOk, missing = Costs.check(playerCtx, costList)
+    local now = os.clock()
+    local key = individualKey(param)
     if not costOk then
         local reason = I18n.msg("couldEvolveMissing",
             palDisplayName(pair.from), level, palDisplayName(pair.to), Costs.describeMissing(missing))
         Log(reason)
-        Role.chat(playerCtx, reason)
+        local armedHere = pending and pending.key == key
+            and (now - pending.armedAt) <= Config.confirmWindowSeconds
+        if Role.hasWorldAuthority() then
+            -- authority (single player / host): this check is final, show it here
+            Role.chat(playerCtx, reason)
+        elseif not armedHere then
+            -- FORK: upstream transmits from here on the FIRST press too. The
+            -- client-side inventory read fails CLOSED to zero (costs.lua
+            -- countItem), so a read that only breaks on THIS machine would hand
+            -- the host a live evolve request the host - reading the real
+            -- inventory - accepts and charges, one press into a two-press
+            -- confirm flow. The confirm gate is what stands between a mis-press
+            -- and spent materials, so it holds on every path: press one shows
+            -- the reason locally and arms, press two carries it to the host.
+            Role.chat(playerCtx, reason)
+            pending = { armedAt = now, key = key, pair = pair }
+        elseif remoteTransmitReady(playerCtx, reason) then
+            -- pure client, CONFIRM press: emitting the reason locally would
+            -- attribute it to the player ("[Name]: ..."). Send the request
+            -- instead so the host rejects it and delivers the reason as a
+            -- private [SYSTEM] line; the host re-checks and consumes nothing on
+            -- a rejected evolve. lastRemotePair is armed for the case the host
+            -- DISAGREES and evolves: it is read only on acceptance, and leaving
+            -- it nil (or stale from an earlier pal) would make the client reveal
+            -- announce the wrong species with no element bursts.
+            pending = nil
+            lastRemotePair = pair
+            NetChannel.sendEvolve(playerCtx, pairIndex or 0)
+        end
         return
     end
 
-    local now = os.clock()
-    local key = individualKey(param)
     if pending and (now - pending.armedAt) <= Config.confirmWindowSeconds then
         if pending.key == key then
             if Role.hasWorldAuthority() then
@@ -2300,7 +2381,21 @@ function Evolution.executeOption(opt)
     -- only to the log
     if opt.blocked then
         Log(opt.blocked)
-        Role.chat(playerCtx, opt.blocked)
+        if Role.hasWorldAuthority() then
+            Role.chat(playerCtx, opt.blocked)
+        elseif remoteTransmitReady(playerCtx, opt.blocked) then
+            -- pure client: don't attribute the reason locally ("[Name]: ..."). Send
+            -- the picked option so the host re-validates and rejects it with a
+            -- private [SYSTEM] line; the host consumes nothing on a rejected evolve.
+            -- Unlike the F2 path there is no confirm to protect here - the submenu
+            -- click IS the confirmation (see the function header), so a host that
+            -- reads a greyed-out gate differently and accepts is doing what the
+            -- player asked for. Arm lastRemotePair for exactly that case: it is
+            -- read only on acceptance, and a nil (or stale) pair would make the
+            -- client reveal name the wrong species and drop its element bursts.
+            lastRemotePair = opt.pair
+            NetChannel.sendEvolve(playerCtx, opt.index or 0)
+        end
         return
     end
     if not playerCtx then
@@ -2436,8 +2531,15 @@ function Evolution.onNetSignal(kind)
         remoteRevealBusy = true
         remoteRevealStart = os.clock()
         remoteCtx = buildRemoteCtx(actor, holder, playerCtx, lastRemotePair)
-        local toName = lastRemotePair and palDisplayName(lastRemotePair.to) or "its new form"
-        Role.chat(playerCtx, I18n.msg("evolvingInto", toName))
+        -- Every client path that can make the host signal "start" arms
+        -- lastRemotePair first (confirm press, radial pick, auto-evolve, and the
+        -- rejection sends that the host may still accept). If it is somehow nil
+        -- anyway, stay silent instead of dropping a hard-coded English "its new
+        -- form" into a localized sentence - the host's own announce names the
+        -- real species, so nothing is lost and nothing contradicts it.
+        if lastRemotePair then
+            Role.chat(playerCtx, I18n.msg("evolvingInto", palDisplayName(lastRemotePair.to)))
+        end
         pcall(function() playFanfare(actor) end)
         pcall(function() FX.onDissolve(remoteCtx) end)
         -- after the dissolve, start the hold loop and recall the pal
@@ -3459,7 +3561,11 @@ local function primedTick()
         -- inOwnBase, inCombat) therefore read that player too - a
         -- playerLevel-gated pair means "a nearby player at least this
         -- strong". Party/trust/riding conditions still fail closed.
-        local condCtx = { actor = actor, param = param,
+        -- wildProxy marks the ctx as exactly that - a stand-in, not the pal's
+        -- owner. Conditions that describe the PAL's own body (inWater) must
+        -- not fall back to the proxy player: a nearby swimmer would otherwise
+        -- water-evolve a wild pal standing on dry land.
+        local condCtx = { actor = actor, param = param, wildProxy = true,
             playerCtx = { pawn = nearPawn }, holder = actor }
         if primedHash(key) >= primedEffectiveChance(cfg, condCtx) then return false end
         local level = 0
@@ -3885,6 +3991,19 @@ local function baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key, 
                 uid = ownerUid,
             })
             saveSnapshots()
+            -- Same commit point performEvolution uses, and for the same reason:
+            -- the species is committed and snapshotted. Always the UNPREFIXED
+            -- id - the capture record is keyed by EPalTribeID, which has no
+            -- BOSS_ (alpha) rows. ownerUid is already a guid string; the helper
+            -- takes it directly, which is what lets an OFFLINE owner's camp
+            -- evolution unlock the same technologies an F2 one does. An
+            -- UNREADABLE owner is skipped rather than passed as nil: on the
+            -- manual path a nil uid still means "the player who asked", but here
+            -- nobody asked, and an unaddressed unlock could land on whichever
+            -- player the native resolves by default.
+            if type(ownerUid) == "string" and ownerUid ~= "" then
+                unlockCatchTech(pair.to, ownerUid)
+            end
             -- rebuild the body as the new species at the same spot (this is
             -- the step that drops the work assignment - see the header note)
             pcall(function()

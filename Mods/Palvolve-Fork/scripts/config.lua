@@ -29,7 +29,12 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.6.1",
+    modVersion = "1.7.0",
+
+    -- Unlock the catch-gated technologies (saddle, Pal gear) of the target species when a
+    -- pal evolves, the same way capturing one would. Needs the native companion in
+    -- dlls/main.dll; without it this is skipped and evolution works as before.
+    unlockCatchTech = true,
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -332,8 +337,9 @@ local Config = {
         genderFaithful = true,     -- gender-correct fully gender-gated species
     },
 
-    -- Map schema version; 4 = per-pair conditions
-    schemaVersion = 4,
+    -- Map schema version; 5 = negatable conditions ("!" prefix), 4 = per-pair
+    -- conditions
+    schemaVersion = 5,
     -- Palworld revision: the trailing digits of the title-screen version
     -- (v1.0.1.100619 -> 619), the identifier the official mod loader uses
     gameBuild = 619,
@@ -1580,11 +1586,13 @@ local function eggParents()
             table.insert(list, v)
         end
         for _, pair in ipairs(Config.map) do
-            if pair.category == "evolution" then
-                add(evoParentsCache, pair.to, pair.from)
-            elseif pair.category == "adaptation" then
-                add(adaParentsCache, pair.to, pair.from)
-                add(adaChildrenCache, pair.from, pair.to)
+            if pair.enabled then
+                if pair.category == "evolution" then
+                    add(evoParentsCache, pair.to, pair.from)
+                elseif pair.category == "adaptation" then
+                    add(adaParentsCache, pair.to, pair.from)
+                    add(adaChildrenCache, pair.from, pair.to)
+                end
             end
         end
     end
@@ -1787,6 +1795,9 @@ if user then
     end
     if user.withdrawCancels ~= nil then
         Config.withdrawCancels = user.withdrawCancels == true
+    end
+    if user.unlockCatchTech ~= nil then
+        Config.unlockCatchTech = user.unlockCatchTech == true
     end
     if type(user.statusEvolutions) == "table" then
         if user.statusEvolutions.enabled ~= nil then

@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-07-26 (community build, with the author's permission)
+
+Upstream sync: everything DooDesch shipped in Palvolve 1.3.9, 1.3.10, 1.3.11 and 1.4.0 now lives in the fork, on top of the fork's own line. All of the below is his work; the credit is his.
+
+### Added
+
+- Evolving into a species unlocks its saddle and Pal Gear recipes in the Technology tree, the same way catching one would (`unlockCatchTech`, on by default) - on every owned path, whether you triggered it with F2, through the radial wheel, or a camp worker grew into its next form while you were away. This was the mod's longest-standing gap: a Helzephyr you evolved into a Helzephyr Lux was yours, but its saddle stayed uncraftable forever, because Palworld ties those recipes to having CAUGHT the species. **The unlock needs a native component that this fork does not install** - upstream ships a compiled `main.dll` alongside its scripts, and wiring a binary into your game is a decision you make deliberately, not something a Lua sync does for you. Without it nothing breaks: the evolution runs exactly as before and the unlock step steps aside, writing one line to the log ("Native companion missing - catch-gated technologies stay locked for this session") the first time it is asked. If you do add upstream's `dlls\main.dll` to the fork's mod folder yourself: the component registers its Lua functions into every UE4SS Lua mod that starts, without filtering on a mod name, so the fork's differently-named folder is not in its way - but the fork's install rule does not carry a `dlls` folder, so re-add it after any mod-loader reinstall, and confirm `[PalvolveNative] lua bindings registered` in `UE4SS.log`. Set `unlockCatchTech = false` if you would rather keep the catch requirement even after adding the component.
+- Every condition can be negated with a leading `!`: `"!night"` requires it not to be night, `"!knowsMove:Dragon"` requires knowing no Dragon move. Negated thresholds check strictly below - `"!trustRank:4"` means trust rank 1-3, `"!ivEach:70"` means at least one IV under 70 - which makes opposite branches possible, like a Depresso that becomes Katress at trust rank 4+ and Daedream below it. The radial menu names them the readable way ("Trust rank < 4", "not Daytime"), in all 17 languages. Negation cannot loosen anything: a condition whose game reading fails is still unmet, whichever polarity it carries. Your existing config needs no changes - it is read exactly as before, `!` or no `!`.
+- Per-stat IV conditions for custom trees: `ivHP:<n>`, `ivMelee:<n>`, `ivShot:<n>` and `ivDefense:<n>`, each an at-least threshold on that single talent (1-100), sitting alongside the existing `ivTotal` and `ivEach` and named in the radial menu like every other condition.
+
+### Fixed
+
+- The `inWater` condition now also counts when YOU are swimming, not only the summoned pal. Hovering and flying species like Suzaku float above the surface and never enter the swim state, which made water evolutions (Suzaku into Suzaku Aqua) impossible to trigger. Wild pals are judged on their own body only - a swimmer passing by does not water-evolve a Kelpsea standing on the shore.
+- Evolve rejections you reach through the radial wheel, and the confirm press on a pal you cannot afford, arrive as a private system line instead of a chat line that looked like something you typed: on a server the host delivers the reason, and rejects without consuming anything. (Pressing the evolve key on a pal that has no evolution at all, or is under-levelled, still answers locally - that check finds no option to hand the host in the first place.)
+- The egg filter leaves the game's special eggs alone. Mutation eggs and the glowing WorldTree eggs hatch what they should; only ordinary evolved-form eggs are turned back into their base. An egg whose item type cannot be read is left untouched rather than guessed at.
+- A pair you disabled in a custom tree no longer affects what eggs hatch - the egg filter respects the enabled switch on each pair.
+- After a dedicated server restarts and you reconnect without restarting your game, evolution no longer gets stuck on "This server does not run Palvolve". The client used to drop the host's re-greet when it arrived before the reconnect had settled, then time out and disable evolution until a full game restart; it now keeps the greet, so a rejoin re-enables evolution on its own. A kept greet cannot leak across servers: one that did its job is dropped on the spot, and the reconnect copy only lives for a few seconds - so hopping straight from a Palvolve server to a vanilla one cannot inherit either.
+- `"!isMale"` and `"!isFemale"` steer the gender-faithful wild filter exactly as the bare forms do. Written the negated way, the filter used to see no gender demand on that branch, so wild spawns of the target kept a random gender and the branch never produced one in the wild.
+
+### Deliberate deviations from upstream
+
+- **The egg filter stays ON by default here.** Upstream turned it off in 1.3.9; in this fork it is a feature you run on purpose, so `eggFilter.enabled` remains `true`. The two egg fixes above apply either way.
+- **The fork keeps its own version line.** This is 1.7.0 of the fork, not 1.4.0 - the fork is 20-odd releases past the 1.3.8 it branched from. Host and client still have to match each other, as always.
+- **`./dlls` is not in the install rule.** Upstream added it in 1.4.0 so its loader deploys the native component; the fork ships no `dlls` folder, and pointing an install rule at a path that is not in the package is not something to ship untested. Consequence: a `dlls\main.dll` you added by hand is outside the fork's install surface and has to be re-added after a mod-loader reinstall.
+- **`inWater` reads only the pal's own body on wild pals.** Upstream has no wild-evolution path, so its new "the player counts too" leg has no owner to read there - the fork's wild sweep hands conditions a nearby player as a stand-in for positional questions (region, base, weather). Letting `inWater` use that stand-in would have water-evolved wild pals on dry land whenever anyone nearby went swimming, so it is skipped on that context.
+- **A client's "you cannot afford this" still needs the confirm press before it reaches the host.** Upstream forwards it on the first press. The client's own inventory read fails closed to zero, so a read that breaks only on your machine would have turned a first press into a real, charged evolution on the host. Press one names what is missing locally and arms the confirm as usual; press two carries it to the host for the authoritative answer.
+- **Rejections that cannot reach the host are still shown.** Upstream replaces the reason with "waiting for the server check" in that window; the fork logs the pending state and shows the actual reason.
+
 ## [1.6.1] - 2026-07-26 (community build, with the author's permission)
 
 ### Added

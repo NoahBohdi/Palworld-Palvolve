@@ -75,6 +75,11 @@ Hand-written configs use `conditions = { "night", "knowsMove:Dragon", "inParty:P
 - `trustRank:<n>` - trust rank, 1-10
 - `ivTotal:<n>` - sum of the four IVs, 1-400
 - `ivEach:<n>` - every IV, 1-100
+- `ivHP:<n>` / `ivMelee:<n>` / `ivShot:<n>` / `ivDefense:<n>` - one specific IV, 1-100
+
+A leading `!` turns any condition into its opposite: `"!night"` (must not be night), `"!knowsMove:Dragon"` (knows no Dragon move). Negated thresholds are strict below-checks - `"!trustRank:4"` means trust rank 1-3, and `"!ivEach:70"` means at least one IV is below 70. One `!` per condition: `"!!night"` and `"! night"` are not conditions at all and get dropped by the sanitizer, leaving the pair with no requirement, so check the log after hand-editing. Two pairs like `{ "trustRank:4" }` and `{ "!trustRank:4" }` split one Pal into a high-trust and a low-trust branch. Mod versions before 1.7.0 (upstream: 1.3.10) ignore `!` conditions - the pair still works, just without that requirement.
+
+`"!isMale"` and `"!isFemale"` also steer the gender-faithful wild filter, the same way the bare `isMale` / `isFemale` do: an edge demanding `"!isMale"` makes wild spawns of its target female.
 
 Everything else (pairs, levels, costs, egg filter, timings) lives in `scripts\config.lua`.
 
@@ -104,7 +109,10 @@ On the server **and** every client. UE4SS, PalSchema and Palvolve have to be act
 Run `/palvolve uninstall` first, then keep the `PalSchema\mods\Palvolve` data folder or run the Save Cleaner. Back up your saves first. Full steps: [UNINSTALL.md](UNINSTALL.md).
 
 **Breeding changed, or an evolved variant will not hatch?**
-Eggs hatch base forms on purpose. Turn the egg filter off in `scripts\config.lua` if you want otherwise.
+Eggs hatch base forms on purpose (this fork keeps the filter on by default; upstream turned it off in 1.3.9). Turn it off in `scripts\config.lua` if you want otherwise. The game's own special eggs - mutation eggs and the glowing WorldTree eggs - are never touched, and a pair you set `enabled = false` on no longer affects hatching either.
+
+**I evolved a Pal but its saddle is missing from the Tech Tree and Pal Gear Workbench?**
+Palworld ties saddle and Pal Gear recipes to having CAUGHT the species, so an evolved form stays locked. Since 1.7.0 the mod can unlock them for you (`unlockCatchTech`, on by default), but the unlock itself is done by a native component that **this fork does not ship** - see the 1.7.0 entry in [CHANGELOG.md](CHANGELOG.md). Without it, evolution works exactly as before and the mod writes one "Native companion missing" line to the log. If you added upstream's `dlls\main.dll` yourself and the saddle still does not appear, check `UE4SS.log` for a line starting with `[PalvolveNative]`, make sure the mod folder is enabled in UE4SS' `mods.txt`, and note that the fork's install rule does not carry a `dlls` folder - re-add it after a mod-loader reinstall. Set `unlockCatchTech = false` to keep the vanilla catch requirement.
 
 **Evolution vs. adaptation?**
 Evolution turns a Pal into a different Pal (Pengullet to Penking). Adaptation changes its element (Pengullet to Pengullet Lux).

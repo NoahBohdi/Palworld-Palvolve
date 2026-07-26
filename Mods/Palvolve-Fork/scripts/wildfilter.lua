@@ -146,8 +146,16 @@ local function buildMap(includeAdaptations)
                 if conds then
                     local wantsMale, wantsFemale = false, false
                     for _, c in ipairs(conds) do
-                        if c == "isMale" then wantsMale = true
-                        elseif c == "isFemale" then wantsFemale = true end
+                        -- Since 1.7.0 any condition may carry a leading "!", and
+                        -- EPalGenderType has exactly two live values - so "!isMale"
+                        -- is a female demand and "!isFemale" a male one. Matching
+                        -- only the bare ids would leave a negated edge recorded as
+                        -- un-gendered: the species would keep its random roll and
+                        -- every wild individual arriving through that edge would be
+                        -- rejected by the evolve-time gate, so the target form
+                        -- would never appear in the wild at all.
+                        if c == "isMale" or c == "!isFemale" then wantsMale = true
+                        elseif c == "isFemale" or c == "!isMale" then wantsFemale = true end
                     end
                     if wantsMale and wantsFemale then
                         genderConflict = true
