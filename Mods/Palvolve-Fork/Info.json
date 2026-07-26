@@ -17,13 +17,15 @@
     {
       "Type": "Lua",
       "Targets": [
-        "./Scripts"
+        "./Scripts",
+        "./dlls"
       ]
     },
     {
       "Type": "Lua",
       "Targets": [
-        "./Scripts"
+        "./Scripts",
+        "./dlls"
       ],
       "IsServer": true
     },
