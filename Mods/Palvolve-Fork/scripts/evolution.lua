@@ -2272,6 +2272,100 @@ function Evolution.onNetSignal(kind)
     end
 end
 
+-- ------------------------------------------------------------- poller caches
+
+-- Both long-lived pollers below (auto-evolve, primed pals) used to re-derive
+-- everything they touch from the global object array on EVERY tick. FindAllOf
+-- is a linear sweep over ALL loaded UObjects - its cost scales with the total
+-- object count, not with the number of matches - so a scanner doing one (in
+-- combat: two) of them on the game thread every couple of seconds is exactly
+-- the periodic hitch a player feels. The fix is the one that killed the
+-- Palpedia tab stutter in 1.4.3: capture the refs once, let the ticks touch
+-- cached refs only, and rescan ONLY when a cache misses. An IsValid miss is
+-- precisely what a despawn, a logout or a world change produces, so
+-- refresh-on-miss IS the invalidation - no extra teardown hook is needed to
+-- keep a dead world's refs out of the ticks.
+--
+-- Module state, declared ABOVE every closure that captures it (house rule).
+
+-- The local player's controller, shared by both pollers. HasAuthority() is a
+-- property of that controller INSTANCE (a world change builds a new one), so
+-- the authority answer is cached alongside it instead of being re-scanned for.
+local localPcCache = nil
+local localAuthorityCache = false
+
+-- The one FindAllOf both pollers used to pay on every tick, now paid only when
+-- the cached ref dies (world change, relog, disconnect).
+local function refreshLocalPc()
+    localPcCache = Role.getLocalPlayerController()
+    localAuthorityCache = false
+    if localPcCache and localPcCache:IsValid() then
+        pcall(function() localAuthorityCache = localPcCache:HasAuthority() == true end)
+    else
+        localPcCache = nil
+    end
+    if Config.devMode then
+        Log(string.format("[cache] local controller refreshed (%s, authority %s)",
+            localPcCache and "found" or "none", tostring(localAuthorityCache)))
+    end
+end
+
+local function localPc()
+    if not (localPcCache and localPcCache:IsValid()) then refreshLocalPc() end
+    return localPcCache
+end
+
+-- Same answer as Role.hasWorldAuthority(), without its per-call scan (role.lua
+-- keeps its scanning semantics for every other caller).
+local function cachedWorldAuthority()
+    if Role.isDedicated() then return true end
+    local pc = localPc()
+    if not pc then return false end
+    if not localAuthorityCache then
+        -- a NEGATIVE answer is never latched: an actor's HasAuthority is not
+        -- settled the instant a world comes up (servercheck.lua documents the
+        -- same trap for its own classification), so caching a "no" read at
+        -- world entry would silently disable the scanner on a host for the
+        -- whole session. Re-reading it is one property call on a ref we
+        -- already hold - no scan - and it stops the moment it answers yes.
+        pcall(function() localAuthorityCache = pc:HasAuthority() == true end)
+    end
+    return localAuthorityCache
+end
+
+-- Same as Role.localPlayerCtx(); playerCtxFor is property reads only, so only
+-- the controller lookup it wraps ever needed caching.
+local function cachedLocalPlayerCtx()
+    local pc = localPc()
+    if not pc then return nil end
+    return Role.playerCtxFor(pc)
+end
+
+-- devMode tick-cost telemetry: per-60s-window tick count, total and max
+-- duration. Pure Lua (two adds and a compare per tick), one log line a minute,
+-- and the reporting loops are not started at all when devMode is off.
+local tickStats = {
+    primed = { n = 0, sum = 0, max = 0 },
+    autoevolve = { n = 0, sum = 0, max = 0 },
+}
+
+local function recordTick(name, seconds)
+    local s = tickStats[name]
+    if not s then return end
+    s.n = s.n + 1
+    s.sum = s.sum + seconds
+    if seconds > s.max then s.max = seconds end
+end
+
+-- mirrors wildfilter.lua's 60s window: silent when nothing ran
+local function reportTicks(name)
+    local s = tickStats[name]
+    if not (s and s.n > 0) then return end
+    Log(string.format("[%s] 60s: %g ticks, avg %.2f ms, max %.2f ms",
+        name, s.n, (s.sum / s.n) * 1000, s.max * 1000))
+    s.n, s.sum, s.max = 0, 0, 0
+end
+
 -- ---------------------------------------------------------------- auto-evolve
 
 -- Config-gated poller (Config.autoEvolve): evolves the local player's
@@ -2298,9 +2392,13 @@ local function autoEvolveTick()
     if Evolution.isArmed() then return end
     if remoteRevealBusy and (os.clock() - remoteRevealStart) < 20 then return end
     if (os.clock() - lastManualActionAt) < 10 then return end
-    local playerCtx = Role.localPlayerCtx()
+    -- cached controller: Role.localPlayerCtx() and Role.hasWorldAuthority()
+    -- each do their own FindAllOf("PalPlayerController"), so this tick used to
+    -- sweep the whole object array TWICE. Same gate order, same values - only
+    -- the source of the controller changed.
+    local playerCtx = cachedLocalPlayerCtx()
     if not playerCtx then return end
-    local authority = Role.hasWorldAuthority()
+    local authority = cachedWorldAuthority()
     -- connected client: transmit only to a CONFIRMED Palvolve host. During
     -- the join-greet window an auto-fire would vanish silently on a vanilla
     -- host - the exact half-working state servercheck exists to prevent.
@@ -2391,6 +2489,194 @@ local primedRunSeq = 0       -- run token so a stale run's finish cannot clear
 local primedActorClass = nil -- resolved once: which FindAllOf name yields pals
 local primedScanOffset = 0   -- rotating scan start so a horde at the head of
                            -- the actor list cannot starve later candidates
+
+-- Build-variant FindAllOf names, in preference order, for SEEDING the registry
+-- and for the legacy per-tick list: BP_MonsterBase_C is what the level-up hook
+-- targets, the native base is the fallback when the BP yields nothing.
+local PRIMED_CLASSES = { "BP_MonsterBase_C", "PalMonsterCharacter" }
+
+-- The registry notify attaches to the NATIVE base and NEVER to the BP class.
+-- NotifyOnNewObject cannot be unregistered, so a notify armed on
+-- BP_MonsterBase_C in world A would still be attached for the title screen's
+-- menu-pal construction and for every later world-load actor storm - the
+-- documented process-abort trap (the same reason the level-up hook may only be
+-- attached behind the two-stable-polls gate). UE4SS' notify dispatch is
+-- inheritance-aware in this build - benchvisual.lua catches derived BP bench
+-- actors off native PalBuildObject - so the native base still sees every
+-- BP_MonsterBase_C instance, and its class object is process-stable.
+local PRIMED_NOTIFY_PATH = "/Script/Pal.PalMonsterCharacter"
+
+-- ---- scanner caches (declared ABOVE every closure that captures them) ------
+local primedUtilCache = nil      -- PalUtility CDO
+local primedBattleMgrCache = nil -- per-world battle manager
+-- CONTROLLERS, not pawns: a pawn ref caches a player's CURRENT body, and a
+-- death/respawn or a joiner whose pawn possesses a moment after its controller
+-- was built would then stay invisible until the next refresh. Controllers are
+-- the stable identity; the pawn list is derived from them fresh every tick
+-- through property reads only (no scan), so respawn and join freshness is
+-- automatic on the very next tick.
+local primedPcCache = {}
+local primedPcAt = 0             -- os.clock() of the last controller rebuild
+local primedStandalone = false   -- single player: one controller, for the
+                                 -- life of the world - never goes stale
+local primedPcDirty = false      -- set by the PalPlayerController notify: a
+                                 -- controller appeared (a join, or the local
+                                 -- player entering a new world), so the list
+                                 -- needs rebuilding even though every ref
+                                 -- already in it is still valid
+
+-- Monster-actor registry: replaces the in-combat FindAllOf. Fed by
+-- NotifyOnNewObject (armed behind the two-stable-polls gate in Evolution.init
+-- on hosts, or by the bounded in-tick attempt in primedTick for dedicated
+-- servers and a client-turned-host session) and seeded from a single FindAllOf
+-- for the actors that already existed when the notify was armed.
+local primedRegistry = {}
+local primedRegistryArmed = false -- false = no notify -> legacy per-tick scan
+local primedTickArmTries = 0      -- bounded in-tick arming: covers dedicated servers
+                                  -- (init's arm machine is non-dedicated-only) and a
+                                  -- client-turned-host session whose budget lapsed
+local primedRegistryStale = true  -- a re-seed is pending (arm / world change)
+local primedSeedAt = 0            -- os.clock() of the last seed SCAN
+-- Hard cap for the notify callback. On a connected client the scanner never
+-- runs, so nothing there ever sweeps the registry; the cap bounds it instead
+-- of leaking one ref per wild pal for the rest of the session.
+local PRIMED_REGISTRY_MAX = 4096
+-- Out of combat nothing reads the registry, so it is only swept once it has
+-- grown past this (in combat every tick sweeps it anyway).
+local PRIMED_SWEEP_BOUND = 768
+-- Join-detection safety net UNDER the controller notify: a listen host or a
+-- dedicated server can gain a player at any moment, so the controller list is
+-- rebuilt at least this often even when every cached ref is still valid.
+-- Standalone is exempt (one controller per world), which is where the stutter
+-- was reported - there the steady state is genuinely scan-free.
+local PRIMED_PC_MAX_AGE_S = 30
+-- Floor between MISS-driven seeds, so an in-combat registry that is genuinely
+-- empty cannot turn refresh-on-miss into a scan every single tick.
+local PRIMED_MISS_SEED_MIN_S = 10
+
+-- ONE FindAllOf; every other tick reads primedPcCache directly.
+local function primedRefreshControllers(why)
+    primedPcDirty = false
+    local pcs = {}
+    for _, pc in ipairs(FindAllOf("PalPlayerController") or {}) do
+        if pc:IsValid() then pcs[#pcs + 1] = pc end
+    end
+    primedPcCache = pcs
+    primedPcAt = os.clock()
+    -- net mode via the world context, exactly as servercheck classifies a
+    -- world entry; unreadable biases to "not standalone" (keeps the net)
+    primedStandalone = false
+    pcall(function()
+        local k = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if k and k:IsValid() and pcs[1] then
+            primedStandalone = k:IsStandalone(pcs[1]) == true
+        end
+    end)
+    if Config.devMode then
+        Log(string.format("[primed] controller cache refreshed (%g, %s)", #pcs,
+            tostring(why)))
+    end
+    return #pcs
+end
+
+-- Drop dead refs in place, order-preserving: primedScanOffset is an index into
+-- this list, so a stable order keeps the round-robin fair.
+local function primedSweepRegistry()
+    local reg = primedRegistry
+    local live = 0
+    for i = 1, #reg do
+        local a = reg[i]
+        if a and a:IsValid() then
+            live = live + 1
+            if live ~= i then reg[live] = a end
+        end
+    end
+    for i = #reg, live + 1, -1 do reg[i] = nil end
+    return live
+end
+
+-- Re-seed from a single FindAllOf. Clearing FIRST is what makes a dedupe pass
+-- unnecessary: this and the notify callback both run on the game thread, so no
+-- spawn can slip in between the clear and the scan. A scan that legitimately
+-- finds NOTHING still counts as seeded (the stale flag clears either way) -
+-- an empty world must not re-scan on every following tick.
+local function primedSeedRegistry()
+    primedRegistryStale = false
+    primedSeedAt = os.clock()
+    local list = {}
+    local name = primedActorClass
+    if name then
+        for _, a in ipairs(FindAllOf(name) or {}) do
+            if a and a:IsValid() then list[#list + 1] = a end
+        end
+    else
+        -- class not resolved yet: the seed scan doubles as the resolution
+        -- (first name that yields instances wins, exactly as before)
+        for _, cname in ipairs(PRIMED_CLASSES) do
+            local all = FindAllOf(cname) or {}
+            if #all > 0 then
+                primedActorClass = cname
+                name = cname
+                for _, a in ipairs(all) do
+                    if a and a:IsValid() then list[#list + 1] = a end
+                end
+                break
+            end
+        end
+    end
+    primedRegistry = list
+    if Config.devMode then
+        Log(string.format("[primed] registry seeded from %s (%g)",
+            tostring(name), #list))
+    end
+    return true
+end
+
+-- The actor list for one tick. Steady state: a pure-Lua sweep over cached
+-- refs, ZERO object-array scans. A scan happens only on a pending re-seed
+-- (arm / world change) or, at most once every PRIMED_MISS_SEED_MIN_S, when the
+-- registry came up empty in combat - the refresh-on-miss net under a notify
+-- that somehow never fired. Returns nil when the registry is not armed, so the
+-- caller keeps the legacy scan.
+local function primedScanList()
+    if not primedRegistryArmed then return nil end
+    local seeded = false
+    if primedRegistryStale then seeded = primedSeedRegistry() end
+    primedSweepRegistry()
+    if #primedRegistry == 0 and not seeded
+        and (os.clock() - primedSeedAt) > PRIMED_MISS_SEED_MIN_S then
+        primedSeedRegistry()
+    end
+    return primedRegistry
+end
+
+-- Arms the registry: attach the notify to the native base, then seed. MUST NOT
+-- be called before a world is up and settled - see the caller's trap note.
+-- Idempotent: the armed early-return makes repeated attempts free.
+local function armPrimedRegistry()
+    if primedRegistryArmed then return true end
+    local ok = pcall(NotifyOnNewObject, PRIMED_NOTIFY_PATH, function(obj)
+        -- fires DURING object construction on the game thread: stash the ref,
+        -- nothing else. Sweeping and validation happen in the tick.
+        pcall(function()
+            local n = #primedRegistry
+            if n < PRIMED_REGISTRY_MAX then primedRegistry[n + 1] = obj end
+        end)
+    end)
+    if not ok then
+        Log("[primed] registry notify unavailable - per-tick scan stands")
+        return false
+    end
+    primedRegistryArmed = true
+    -- actors that spawned before the notify was armed. A world that has none
+    -- loaded yet (or whose class name has not resolved) leaves the registry
+    -- stale, so the first tick that needs the list seeds it once more.
+    primedSeedRegistry()
+    if #primedRegistry == 0 then primedRegistryStale = true end
+    Log(string.format("[primed] monster registry armed on %s (%g seeded)",
+        PRIMED_NOTIFY_PATH, #primedRegistry))
+    return true
+end
 
 local function primedHash(key)
     local h = 5381
@@ -2712,10 +2998,13 @@ local function primedEvolve(mgr, handle, actor, param, pair, isAlpha, level, key
     end)
 end
 
--- Combat-gated scanner. When nobody is fighting, a tick is one FindAllOf
--- over player controllers plus one battle-manager boolean; the per-pal work
--- only happens for nearby, low-HP, unowned pals - and the expensive tail
--- (conditions + pair pick) only for the rare one that won its primed roll.
+-- Combat-gated scanner. In the steady state a tick touches CACHED refs only:
+-- an IsValid sweep over the player CONTROLLERS, their pawns re-derived from
+-- them by property read, one battle-manager boolean, and in combat an IsValid
+-- sweep over the monster registry - no object-array scan anywhere. The
+-- per-pal work only happens for nearby, low-HP, unowned pals -
+-- and the expensive tail (conditions + pair pick) only for the rare one that
+-- won its primed roll.
 -- Returns "nopawns" so the arming loop can back off on an empty server.
 local function primedTick()
     if primedBusyAt then
@@ -2729,39 +3018,102 @@ local function primedTick()
         end
     end
     local cfg = Config.primedPals or {}
-    if not Role.hasWorldAuthority() then return end
-    local util = palUtility()
+    if not cachedWorldAuthority() then return end
+    -- PalUtility is a CDO (StaticFindObject is a name lookup, not a sweep) but
+    -- it is process-stable, so it is captured all the same
+    if not (primedUtilCache and primedUtilCache:IsValid()) then
+        primedUtilCache = palUtility()
+    end
+    local util = primedUtilCache
     if not util then return end
-    local pawns = {}
-    for _, pc in ipairs(FindAllOf("PalPlayerController") or {}) do
-        if pc:IsValid() then
-            local ctx = Role.playerCtxFor(pc)
-            local pawn = ctx and ctx.pawn
-            if pawn and pawn:IsValid() then table.insert(pawns, pawn) end
+    -- controllers: cached refs, compacted in place. Only an empty cache, a
+    -- controller the notify flagged as new, or the multiplayer staleness net
+    -- pays for a scan.
+    local pcs = primedPcCache
+    local live = 0
+    for i = 1, #pcs do
+        local pc = pcs[i]
+        if pc and pc:IsValid() then
+            live = live + 1
+            if live ~= i then pcs[live] = pc end
         end
+    end
+    for i = #pcs, live + 1, -1 do pcs[i] = nil end
+    local refreshWhy = nil
+    if live == 0 then
+        refreshWhy = "empty"
+    elseif primedPcDirty then
+        refreshWhy = "newpc"
+    elseif not primedStandalone
+        and (os.clock() - primedPcAt) > PRIMED_PC_MAX_AGE_S then
+        refreshWhy = "age"
+    end
+    if refreshWhy then
+        -- World-change invalidation, without a dedicated teardown hook: ONLY
+        -- "empty" - every controller in the process gone - means the world
+        -- itself went away, and a world reload always passes through that
+        -- state, so it is the one reason that re-seeds the monster registry. A
+        -- mid-session join ("newpc") cannot invalidate a monster ref, and the
+        -- periodic "age" refresh is join detection only; re-seeding on either
+        -- would just buy a spurious full scan.
+        if refreshWhy == "empty" then primedRegistryStale = true end
+        primedRefreshControllers(refreshWhy)
+        pcs = primedPcCache
+    end
+    -- pawns are derived FRESH from the cached controllers every tick: property
+    -- reads only, no scan, so a respawned player (controller survived, pawn
+    -- did not) and a joiner whose pawn possessed after its controller was
+    -- built are both picked up on the very next tick. pawns[1] remains the
+    -- battle manager's world context, exactly as before.
+    local pawns = {}
+    for _, pc in ipairs(pcs) do
+        local ctx = Role.playerCtxFor(pc)
+        local pawn = ctx and ctx.pawn
+        if pawn and pawn:IsValid() then pawns[#pawns + 1] = pawn end
     end
     if #pawns == 0 then return "nopawns" end
     local inBattle = false
     pcall(function()
-        local bm = util:GetBattleManager(pawns[1])
+        -- the battle manager is per-world stable: resolved once, re-resolved
+        -- only when the ref dies
+        if not (primedBattleMgrCache and primedBattleMgrCache:IsValid()) then
+            primedBattleMgrCache = util:GetBattleManager(pawns[1])
+        end
+        local bm = primedBattleMgrCache
         if bm and bm:IsValid() then inBattle = bm:IsBattleModeAnyPlayer() == true end
     end)
-    if not inBattle then return end
+    if not inBattle then
+        if #primedRegistry > PRIMED_SWEEP_BOUND then primedSweepRegistry() end
+        return
+    end
 
-    -- pal actors on the map: BP_MonsterBase_C is the class the level-up
-    -- hook targets; fall back to the native base if it yields nothing
-    local list = nil
-    if primedActorClass then
-        list = FindAllOf(primedActorClass)
-    else
-        for _, name in ipairs({ "BP_MonsterBase_C", "PalMonsterCharacter" }) do
-            list = FindAllOf(name)
-            if list and #list > 0 then
-                primedActorClass = name
-                if Config.devMode then
-                    Log(string.format("[primed] actor class %s (%d)", name, #list))
+    -- late/bounded registry arming: reaching this line proves authority, valid
+    -- pawns and live combat - the world is settled, so the native-class notify
+    -- attach is storm-safe here. Covers dedicated servers and a client-turned-
+    -- host session; idempotent via the armed early-return.
+    if not primedRegistryArmed and primedTickArmTries < 8 then
+        primedTickArmTries = primedTickArmTries + 1
+        pcall(armPrimedRegistry)
+    end
+
+    -- pal actors on the map: the NotifyOnNewObject registry when it is armed
+    -- (cached refs, no scan), else the legacy per-tick scan - BP_MonsterBase_C
+    -- is the class the level-up hook targets; fall back to the native base if
+    -- it yields nothing.
+    local list = primedScanList()
+    if not list then
+        if primedActorClass then
+            list = FindAllOf(primedActorClass)
+        else
+            for _, cname in ipairs(PRIMED_CLASSES) do
+                list = FindAllOf(cname)
+                if list and #list > 0 then
+                    primedActorClass = cname
+                    if Config.devMode then
+                        Log(string.format("[primed] actor class %s (%d)", cname, #list))
+                    end
+                    break
                 end
-                break
             end
         end
     end
@@ -3113,11 +3465,21 @@ function Evolution.init()
                 if st ~= "local" and st ~= "remote" then return false end
                 if sequenceRunning then return false end
                 ExecuteInGameThread(function()
+                    local t0 = Config.devMode and os.clock() or nil
                     local ok, err = pcall(autoEvolveTick)
+                    if t0 then recordTick("autoevolve", os.clock() - t0) end
                     if not ok then Log("auto-evolve FAIL: " .. tostring(err)) end
                 end)
                 return false
             end)
+            -- devMode tick-cost telemetry: pure-Lua logging, no
+            -- ExecuteInGameThread, loop not started at all when devMode is off
+            if Config.devMode then
+                LoopAsync(60000, function()
+                    reportTicks("autoevolve")
+                    return false
+                end)
+            end
             Log(string.format("auto-evolve armed (every %gs, free evolutions only)",
                 intervalMs / 1000))
         end
@@ -3133,6 +3495,20 @@ function Evolution.init()
     if primedCfg.enabled then
         local primedMs = math.floor(math.max(1000,
             (tonumber(primedCfg.scanIntervalSeconds) or 2) * 1000))
+        -- Pawn-cache invalidation without a scan: a controller appearing means
+        -- a player joined, or the local player entered a new world. Native
+        -- class, a handful of instances, no BP class-load storm to ride - the
+        -- same init-time notify pattern benchfilter.lua ships. The monster
+        -- registry's notify is NOT safe here; it rides the two-polls gate
+        -- further down. The callback is minimal: flip a flag, nothing else.
+        local okPcNotify = pcall(NotifyOnNewObject, "/Script/Pal.PalPlayerController",
+            function()
+                pcall(function() primedPcDirty = true end)
+            end)
+        if not okPcNotify then
+            Log("[primed] controller notify unavailable - pawn cache relies on "
+                .. "empty/age refresh")
+        end
         local idleSkips = 0
         LoopAsync(primedMs, function()
             if idleSkips > 0 then
@@ -3143,7 +3519,9 @@ function Evolution.init()
                 return false
             end
             ExecuteInGameThread(function()
+                local t0 = Config.devMode and os.clock() or nil
                 local ok, res = pcall(primedTick)
+                if t0 then recordTick("primed", os.clock() - t0) end
                 if not ok then
                     Log("primed FAIL: " .. tostring(res))
                 elseif res == "nopawns" then
@@ -3152,6 +3530,12 @@ function Evolution.init()
             end)
             return false
         end)
+        if Config.devMode then
+            LoopAsync(60000, function()
+                reportTicks("primed")
+                return false
+            end)
+        end
         Log(string.format("Primed Pals armed (every %gs, %g%% base chance)",
             primedMs / 1000, tonumber(primedCfg.chance) or 10))
     end
@@ -3168,8 +3552,37 @@ function Evolution.init()
     local notified = {}
     local hookRegistered = false
     local stablePolls = 0
+    -- The primed scanner's monster registry rides the SAME two-stable-polls
+    -- gate, but has its own completion state: it additionally waits for world
+    -- authority to settle. Attempts are bounded so a process that never gets
+    -- authority (a pure client - where the scanner's own pre-gate means the
+    -- registry would never be read or swept anyway) stops polling instead of
+    -- churning transient ExecuteInGameThread refs forever.
+    local registryDone = not primedCfg.enabled
+    local registryAttempts = 0
+    local REGISTRY_ATTEMPT_BUDGET = 24 -- ~2 minutes at the 5s cadence below
+    local function tryArmRegistry()
+        if registryDone then return true end
+        if primedRegistryArmed then
+            registryDone = true
+            return true
+        end
+        registryAttempts = registryAttempts + 1
+        if registryAttempts > REGISTRY_ATTEMPT_BUDGET then
+            registryDone = true -- give up quietly; the legacy scan stands
+            return true
+        end
+        -- authority only: the scanner is an authority feature, so a connected
+        -- client must never attach the notify (nothing there would ever sweep
+        -- the registry). A listen host that still reads false right after
+        -- world entry flips true within a few passes.
+        if not cachedWorldAuthority() then return false end
+        pcall(armPrimedRegistry)
+        if primedRegistryArmed then registryDone = true end
+        return registryDone
+    end
     local function tryHook()
-        if hookRegistered then return true end
+        if hookRegistered and registryDone then return true end
         local player = FindFirstOf("PalPlayerCharacter")
         if not (player and player:IsValid()) then
             stablePolls = 0
@@ -3177,6 +3590,10 @@ function Evolution.init()
         end
         stablePolls = stablePolls + 1
         if stablePolls < 2 then return false end
+        if hookRegistered then
+            tryArmRegistry()
+            return hookRegistered and registryDone
+        end
         local ok = pcall(RegisterHook,
             "/Game/Pal/Blueprint/Character/Monster/BP_MonsterBase.BP_MonsterBase_C:OnUpdateLevelDelegate_イベント_0",
             function(self, addLevel, nowLevel)
@@ -3221,7 +3638,13 @@ function Evolution.init()
                 end)
             end)
         hookRegistered = ok
-        return ok
+        -- The registry arming rides this same settled-world gate: even though
+        -- its notify targets the native base (never the BP - see
+        -- PRIMED_NOTIFY_PATH), attaching anything to the monster hierarchy
+        -- during a world-load actor storm is the documented process-abort trap.
+        -- Failure is soft: the scanner keeps its per-tick FindAllOf.
+        tryArmRegistry()
+        return hookRegistered and registryDone
     end
     -- The notification is client-side UX (fanfare + on-screen hint); on a
     -- dedicated server the poll would churn transient callback refs forever
@@ -3229,9 +3652,9 @@ function Evolution.init()
     if not Role.isDedicated() then
         if not tryHook() then
             LoopAsync(5000, function()
-                if hookRegistered then return true end
+                if hookRegistered and registryDone then return true end
                 ExecuteInGameThread(function() tryHook() end)
-                return hookRegistered
+                return hookRegistered and registryDone
             end)
         end
     end

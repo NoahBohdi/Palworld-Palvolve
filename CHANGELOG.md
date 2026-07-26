@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-07-25 (community build, with the author's permission)
+
+### Fixed
+
+- The periodic stutter during normal play is gone. The auto-evolve and Primed Pals background checks used to sweep the game's entire object list every few seconds - and a second, bigger sweep ran every two seconds during combat, exactly when framerate matters most. Both checks now keep quiet references to what they need (players, the battle state, and a live register of wild Pals that updates itself as they spawn), so the steady-state cost is a handful of validity checks and one boolean. Behaviour is unchanged: the same Pals evolve under the same rules at the same moments - it just no longer costs frames. With `devMode` on, the log now prints per-check timing every minute so the improvement is measurable on your own machine.
+
 ## [1.4.7] - 2026-07-25 (community build, with the author's permission)
 
 ### Changed
