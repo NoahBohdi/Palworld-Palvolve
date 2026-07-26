@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.5.1",
+    modVersion = "1.6.0",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -143,6 +143,21 @@ local Config = {
                                -- presentation so chained free evolutions can
                                -- never overlap the previous reveal (failed
                                -- attempts additionally back off exponentially)
+        -- Base pals evolve on their own too: a pal ASSIGNED TO A CAMP (not a
+        -- party member, not the summoned pal) transforms on the spot the
+        -- moment it reaches the level of a FREE pair that has NO conditions.
+        -- Conditioned pairs are deliberately excluded - a condition deserves
+        -- its moment in front of the player - and costed pairs never
+        -- auto-fire, exactly like the summoned-pal poller above. This is an
+        -- AUTHORITY feature (single player, listen host, dedicated server):
+        -- it runs where the base itself is simulated, and connected clients
+        -- just see the result. The transformation rebuilds the pal's body,
+        -- which drops its current work assignment - the camp AI re-picks a
+        -- task moments later, the same way it does after a world reload.
+        basePals = true,
+        baseIntervalSeconds = 45, -- camp sweep cadence (clamped to >= 15s);
+                               -- deliberately slow - a base evolution has no
+                               -- prompt to race and no player waiting on it
     },
 
     -- Evolution info on the pal status page: the detail overlay (a pal's
@@ -1773,7 +1788,10 @@ if user then
         if user.autoEvolve.enabled ~= nil then
             Config.autoEvolve.enabled = user.autoEvolve.enabled == true
         end
-        for _, k in ipairs({ "intervalSeconds", "cooldownSeconds" }) do
+        if user.autoEvolve.basePals ~= nil then
+            Config.autoEvolve.basePals = user.autoEvolve.basePals == true
+        end
+        for _, k in ipairs({ "intervalSeconds", "cooldownSeconds", "baseIntervalSeconds" }) do
             if user.autoEvolve[k] ~= nil then Config.autoEvolve[k] = user.autoEvolve[k] end
         end
     end

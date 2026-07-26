@@ -375,7 +375,12 @@ end
 
 local activeProtections = {}
 
-local function startProtection(param, holder, key, label)
+-- resolveBody (optional) replaces the holder read for individuals that are NOT
+-- a summoned otomo: a base worker has no otomo holder, so its current body is
+-- resolved from the character handle instead. The identity check below is
+-- unchanged either way - whatever the resolver returns must still BE this
+-- individual before it is flagged or restored.
+local function startProtection(param, holder, key, label, resolveBody)
     local cfg = Config.evolveProtection or {}
     if cfg.enabled == false then return nil end
     local prot = { active = true, swapCommitted = false }
@@ -395,9 +400,13 @@ local function startProtection(param, holder, key, label)
     -- and that one must never be flagged or restored by this window
     local function currentActor()
         local a = nil
-        pcall(function()
-            if holder and holder:IsValid() then a = holder:TryGetSpawnedOtomo() end
-        end)
+        if resolveBody then
+            pcall(function() a = resolveBody() end)
+        else
+            pcall(function()
+                if holder and holder:IsValid() then a = holder:TryGetSpawnedOtomo() end
+            end)
+        end
         if not (a and a:IsValid()) then return nil end
         local ap = paramOf(a)
         if not (ap and ap:IsValid()) then return nil end
@@ -1736,6 +1745,11 @@ function Evolution.check()
         Role.chat(Role.localPlayerCtx(), I18n.msg("serverNoPalvolve"))
         return
     end
+    -- stamped BEFORE the lock gate: a press that bounces off a running
+    -- sequence is still player intent, and the pollers (auto-evolve, and the
+    -- base sweep that shares the same lock) must yield to it rather than
+    -- claim the lock the instant it frees
+    lastManualActionAt = os.clock()
     if lockBusy() then
         Log(I18n.msg("evolutionRunning"))
         return
@@ -1745,7 +1759,6 @@ function Evolution.check()
         Log(I18n.msg("noLocalPlayer"))
         return
     end
-    lastManualActionAt = os.clock()
     -- drop an expired confirm: a stale pending otherwise suppresses the
     -- eligibility reason messages below
     if pending and (os.clock() - pending.armedAt) > Config.confirmWindowSeconds then
@@ -1925,6 +1938,14 @@ end
 -- freeOnly marks a client's auto-evolve request: it may not consume anything,
 -- so a non-empty host-resolved cost list is rejected instead of charged.
 local function handleEvolveRequest(playerCtx, fromId, toId, freeOnly)
+    -- A MANUAL request is player intent, whoever sent it: on a host the
+    -- requester may be a connected client, whose F2/radial press the local
+    -- lastManualActionAt would otherwise never see - and the base sweep
+    -- (which takes the same shared lock) must yield to it exactly as it does
+    -- for the local player. Stamped BEFORE the lock gate so a busy-rejected
+    -- press still registers the intent. Auto-evolve requests (freeOnly) are
+    -- not manual and must never extend their own yield window.
+    if freeOnly ~= true then lastManualActionAt = os.clock() end
     if lockBusy() then
         return false, I18n.msg("evolutionRunning")
     end
@@ -2017,6 +2038,10 @@ end
 -- to the fully-revalidating handleEvolveRequest. Returns ok, message (the
 -- message is chatted back to the requester).
 local function handleEvolveByIndex(playerCtx, pairIndex, freeOnly)
+    -- same manual-intent stamp as handleEvolveRequest, at the FIRST host-side
+    -- line a remote press reaches: the early returns below (no pal summoned,
+    -- stale option index) exit before that handler ever runs
+    if freeOnly ~= true then lastManualActionAt = os.clock() end
     local holder = findHolderFor(playerCtx, nil)
     local actor = nil
     if holder then pcall(function() actor = holder:TryGetSpawnedOtomo() end) end
@@ -2347,6 +2372,7 @@ end
 local tickStats = {
     primed = { n = 0, sum = 0, max = 0 },
     autoevolve = { n = 0, sum = 0, max = 0 },
+    baseevolve = { n = 0, sum = 0, max = 0 },
 }
 
 local function recordTick(name, seconds)
@@ -2577,6 +2603,75 @@ local function primedRefreshControllers(why)
             tostring(why)))
     end
     return #pcs
+end
+
+-- Pawn/controller cache invalidation without a scan: a controller appearing
+-- means a player joined, or the local player entered a new world. Native
+-- class, a handful of instances, no BP class-load storm to ride - the same
+-- init-time notify pattern benchfilter.lua ships. The monster registry's
+-- notify is NOT safe here; it rides the two-polls gate in Evolution.init. The
+-- callback is minimal: flip a flag, nothing else. Shared by the primed
+-- scanner and the base auto-evolve sweep, so it is armed by whichever of the
+-- two is enabled (idempotent - the second call is free).
+local pcNotifyArmed = false
+local function armPcNotify()
+    if pcNotifyArmed then return end
+    pcNotifyArmed = true
+    local ok = pcall(NotifyOnNewObject, "/Script/Pal.PalPlayerController",
+        function()
+            pcall(function() primedPcDirty = true end)
+        end)
+    if not ok then
+        Log("[primed] controller notify unavailable - pawn cache relies on "
+            .. "empty/age refresh")
+    end
+end
+
+-- The live player CONTROLLERS for one tick: the cached list compacted in
+-- place, with a scan paid only when the cache is empty, the notify flagged a
+-- join, or the multiplayer staleness net expires. Shared by both authority
+-- pollers so the cost is paid once no matter how many of them run.
+--
+-- Cadence note for the SLOW reader: PRIMED_PC_MAX_AGE_S is 30s and the base
+-- sweep runs at 45s, so on a non-standalone host (where the age net applies at
+-- all) every base sweep finds the cache stale and pays one
+-- FindAllOf("PalPlayerController"). That is the pre-existing join-detection
+-- precedent, not something the base feature added - but it does mean "no scan
+-- in the steady state" is only literally true for standalone, and for the
+-- MONSTER list everywhere. Cheap either way: a handful of controllers.
+--
+-- World-change invalidation, without a dedicated teardown hook: ONLY "empty" -
+-- every controller in the process gone - means the world itself went away, and
+-- a world reload always passes through that state, so it is the one reason
+-- that re-seeds the monster registry. A mid-session join ("newpc") cannot
+-- invalidate a monster ref, and the periodic "age" refresh is join detection
+-- only; re-seeding on either would just buy a spurious full scan.
+local function livePlayerControllers()
+    local pcs = primedPcCache
+    local live = 0
+    for i = 1, #pcs do
+        local pc = pcs[i]
+        if pc and pc:IsValid() then
+            live = live + 1
+            if live ~= i then pcs[live] = pc end
+        end
+    end
+    for i = #pcs, live + 1, -1 do pcs[i] = nil end
+    local refreshWhy = nil
+    if live == 0 then
+        refreshWhy = "empty"
+    elseif primedPcDirty then
+        refreshWhy = "newpc"
+    elseif not primedStandalone
+        and (os.clock() - primedPcAt) > PRIMED_PC_MAX_AGE_S then
+        refreshWhy = "age"
+    end
+    if refreshWhy then
+        if refreshWhy == "empty" then primedRegistryStale = true end
+        primedRefreshControllers(refreshWhy)
+        pcs = primedPcCache
+    end
+    return pcs
 end
 
 -- Drop dead refs in place, order-preserving: primedScanOffset is an index into
@@ -2873,6 +2968,11 @@ local function primedEvolve(mgr, handle, actor, param, pair, isAlpha, level, key
             -- safest write moment, mirroring the player path)
             pcall(function() mgr:DespawnCharacterByHandle(handle, nil) end)
             pollUntil(150, 2000, function()
+                -- the handle can be freed under us (leaving for the title
+                -- screen mid-sequence): a UFunction call on a torn-down UObject
+                -- faults natively, past this pcall. Ending the poll routes into
+                -- the doneFn below, whose handle check finishes safely.
+                if not (handle and handle:IsValid()) then return true end
                 local cur = nil
                 pcall(function() cur = handle:TryGetIndividualActor() end)
                 return not (cur and cur:IsValid())
@@ -2937,6 +3037,8 @@ local function primedEvolve(mgr, handle, actor, param, pair, isAlpha, level, key
                         primedSpawnParams(oldX, oldY, oldZ, oldYaw), nil)
                 end)
                 pollUntil(150, 5000, function()
+                    -- same freed-handle guard as the despawn poll above
+                    if not (handle and handle:IsValid()) then return true end
                     local na = nil
                     pcall(function() na = handle:TryGetIndividualActor() end)
                     return (na and na:IsValid()) == true
@@ -3026,40 +3128,10 @@ local function primedTick()
     end
     local util = primedUtilCache
     if not util then return end
-    -- controllers: cached refs, compacted in place. Only an empty cache, a
-    -- controller the notify flagged as new, or the multiplayer staleness net
-    -- pays for a scan.
-    local pcs = primedPcCache
-    local live = 0
-    for i = 1, #pcs do
-        local pc = pcs[i]
-        if pc and pc:IsValid() then
-            live = live + 1
-            if live ~= i then pcs[live] = pc end
-        end
-    end
-    for i = #pcs, live + 1, -1 do pcs[i] = nil end
-    local refreshWhy = nil
-    if live == 0 then
-        refreshWhy = "empty"
-    elseif primedPcDirty then
-        refreshWhy = "newpc"
-    elseif not primedStandalone
-        and (os.clock() - primedPcAt) > PRIMED_PC_MAX_AGE_S then
-        refreshWhy = "age"
-    end
-    if refreshWhy then
-        -- World-change invalidation, without a dedicated teardown hook: ONLY
-        -- "empty" - every controller in the process gone - means the world
-        -- itself went away, and a world reload always passes through that
-        -- state, so it is the one reason that re-seeds the monster registry. A
-        -- mid-session join ("newpc") cannot invalidate a monster ref, and the
-        -- periodic "age" refresh is join detection only; re-seeding on either
-        -- would just buy a spurious full scan.
-        if refreshWhy == "empty" then primedRegistryStale = true end
-        primedRefreshControllers(refreshWhy)
-        pcs = primedPcCache
-    end
+    -- controllers: cached refs, compacted in place by the shared helper. Only
+    -- an empty cache, a controller the notify flagged as new, or the
+    -- multiplayer staleness net pays for a scan.
+    local pcs = livePlayerControllers()
     -- pawns are derived FRESH from the cached controllers every tick: property
     -- reads only, no scan, so a respawned player (controller survived, pawn
     -- did not) and a joiner whose pawn possessed after its controller was
@@ -3193,7 +3265,632 @@ local function primedTick()
     primedScanOffset = (start + advanced) % n
 end
 
+-- ----------------------------------------------------- base-pal auto-evolve
+
+-- Base workers (Config.autoEvolve.basePals): a pal assigned to a camp
+-- transforms on its own the moment it reaches the level of a FREE pair that
+-- carries NO conditions. Conditioned pairs are deliberately excluded - a
+-- condition is a moment the player should witness, not something that happens
+-- while they are three biomes away - and costed pairs never auto-fire (the
+-- same law the summoned-pal poller obeys).
+--
+-- An AUTHORITY feature, like the wild scanner: camps are world simulation, so
+-- this runs where the base actually ticks and connected clients just see the
+-- result replicate. The sweep is slow on purpose - nobody is waiting on it -
+-- and reuses the wild scanner's caches wholesale (controller cache + monster
+-- registry), so it adds no MONSTER scan at all once the registry is armed.
+-- (The shared controller cache's own 30s staleness net still costs a
+-- PalPlayerController scan per sweep on a multiplayer host - pre-existing join
+-- detection, documented at livePlayerControllers.)
+--
+-- No distance gate, deliberately: an owner is not supposed to have to stand
+-- there for it. What bounds it instead is the actor list itself - only a
+-- LOADED camp has spawned worker bodies, so an unloaded base is naturally out
+-- of scope and its pals evolve the next time it streams in.
+local BASE_SCAN_BUDGET = 16        -- camp workers fully examined per sweep
+local BASE_WATCHDOG_S = 30         -- stale single-flight stamp release
+local BASE_SEQUENCE_BUDGET_S = 30  -- shared sequence-lock budget for one run
+local BASE_SETTLE_MS = 1500        -- protection grace on the fresh body
+
+local baseBusyAt = nil    -- os.clock() while a base sequence runs (single
+                          -- flight; the tick watchdogs a stale stamp)
+local baseRunSeq = 0      -- run token so a stale run's finish cannot clear a
+                          -- newer run's stamps
+local baseScanOffset = 0  -- rotating scan start: a camp larger than the
+                          -- budget still gets every worker its turn
+local baseAttemptAt = {}  -- individualKey -> { t, id, tries }
+
+-- THE DISCRIMINATOR. UPalIndividualCharacterParameter carries the camp a pal
+-- is assigned to (PalworldModdingKit/Source/Pal/Public/
+-- PalIndividualCharacterParameter.h):
+--     UPROPERTY(BlueprintReadWrite, EditAnywhere, Replicated, Transient,
+--         meta=(AllowPrivateAccess=true))
+--     FGuid BaseCampId;
+--     UFUNCTION(BlueprintCallable, BlueprintPure)
+--     FGuid GetBaseCampId() const;
+-- (UPalCharacterParameterComponent mirrors the getter.) A pal ASSIGNED to a
+-- camp carries a non-zero camp guid; a party pal, the summoned otomo and every
+-- wild pal carry the zero guid - which makes this a single property read that
+-- answers "is this a base worker" exactly, with no container walking.
+-- The property is the primary path (property reads are the reliable surface in
+-- this build - isOwned reads OwnerPlayerUId the same way); the BlueprintPure
+-- getter is the fallback, and an unreadable value FAILS CLOSED: an unknown pal
+-- is never treated as a base worker.
+-- true / false, or NIL when the marker is not readable at all (no actor to ask
+-- the getter, or a build without the field).
+local function baseCampAssigned(param, actor)
+    local assigned = nil
+    pcall(function()
+        local g = param.BaseCampId
+        if g then assigned = (g.A ~= 0 or g.B ~= 0 or g.C ~= 0 or g.D ~= 0) end
+    end)
+    if assigned == nil and actor then
+        pcall(function()
+            local comp = actor.CharacterParameterComponent
+            if comp and comp:IsValid() then
+                local g = comp:GetBaseCampId()
+                if g then assigned = (g.A ~= 0 or g.B ~= 0 or g.C ~= 0 or g.D ~= 0) end
+            end
+        end)
+    end
+    return assigned
+end
+
+-- Candidate gate: an unreadable marker FAILS CLOSED (an unknown pal is never
+-- treated as a base worker) and says so once, so a build that moved the field
+-- shows up in the log as an inert feature instead of silent nothing.
+local baseCampReadWarned = false
+local function isBaseAssigned(param, actor)
+    local assigned = baseCampAssigned(param, actor)
+    if assigned == nil then
+        if not baseCampReadWarned then
+            baseCampReadWarned = true
+            Log("[baseevolve] BaseCampId unreadable on this build - base "
+                .. "auto-evolve stays inert")
+        end
+        return false
+    end
+    return assigned
+end
+
+-- Cheap per-actor party-pal guard, from the same header family:
+--     UFUNCTION(BlueprintCallable, BlueprintPure) bool IsOtomo() const;
+-- (UPalCharacterParameterComponent). A camp worker is not an otomo, so this
+-- only ever fires if a build ever set both markers - belt over the camp id.
+local function isOtomoPal(actor)
+    local otomo = false
+    pcall(function()
+        local comp = actor.CharacterParameterComponent
+        if comp and comp:IsValid() then otomo = comp:IsOtomo() == true end
+    end)
+    return otomo
+end
+
+-- The authoritative "currently summoned party pal" answer: every player's own
+-- otomo holder, asked directly. Built at most ONCE per sweep and only when a
+-- genuine camp worker was found, so an idle tick never pays for it. This is
+-- the check that guarantees the feature can never touch a pal the player is
+-- actively adventuring with, whatever the camp id says.
+local function summonedOtomoKeys(pcs)
+    local keys = {}
+    for _, pc in ipairs(pcs) do
+        if pc and pc:IsValid() then
+            local ctx = Role.playerCtxFor(pc)
+            local holder = ctx and findHolderFor(ctx, nil) or nil
+            if holder and holder:IsValid() then
+                local a = nil
+                pcall(function() a = holder:TryGetSpawnedOtomo() end)
+                if a and a:IsValid() then
+                    local p = paramOf(a)
+                    if p then
+                        local k = individualKey(p)
+                        if k ~= "" then keys[k] = true end
+                    end
+                end
+            end
+        end
+    end
+    return keys
+end
+
+local function ownerUidString(param)
+    local uid = nil
+    pcall(function() uid = guidString(param.SaveParameter.OwnerPlayerUId) end)
+    return uid
+end
+
+-- The owning player's context, if they are in the process right now (they may
+-- be offline on a server, or across the map - neither blocks the evolution).
+-- Deferred call site: every cached controller is re-validated here.
+local function baseOwnerCtx(ownerUid)
+    if not ownerUid or ownerUid == "" then return nil end
+    for _, pc in ipairs(primedPcCache) do
+        if pc and pc:IsValid() then
+            local ctx = Role.playerCtxFor(pc)
+            local uid = nil
+            if ctx and ctx.playerUId then
+                pcall(function() uid = guidString(ctx.playerUId) end)
+            end
+            if uid == ownerUid then return ctx end
+        end
+    end
+    return nil
+end
+
+-- It happened OFF-SCREEN, so it must be told: one plain log line always, plus
+-- a visible line for the owner when their controller is reachable. Role.notify
+-- carries the screen log + private chat to a REMOTE owner (and logs itself);
+-- the local player gets the private chat line the summoned-pal poller uses.
+local function announceBaseEvolution(pair, targetId, level, ownerUid)
+    local msg = string.format("base pal evolved: %s -> %s (Lv %d)",
+        palDisplayName(pair.from), palDisplayName(pair.to), level)
+    local ownerCtx = baseOwnerCtx(ownerUid)
+    if ownerCtx and not ownerCtx.isLocal then
+        Role.notify(ownerCtx, msg)
+    else
+        Log(msg)
+        if ownerCtx then Role.chat(ownerCtx, "[Palvolve] " .. msg) end
+    end
+    if Config.devMode then
+        Log(string.format("[baseevolve] committed %s -> %s (Lv %d, owner %s)",
+            pair.from, targetId, level, tostring(ownerUid)))
+    end
+end
+
+-- Effectively free, WITHOUT paying for a price resolution in the common case:
+-- a pair marked `free` costs nothing at all, and while the global stone switch
+-- is on every other pair carries a stone - which is exactly the first entry
+-- Costs.resolve inserts. Only the stone-free configuration needs the real
+-- resolve, and that path never reaches the adaptation-stone branch, so this
+-- can never write a fallback-stone guess into the shared price cache from the
+-- weak world context a camp worker offers (the trap describeEvolutionsFor
+-- documents).
+local function pairIsFree(pair, level, worldCtx)
+    if pair.free then return true end
+    if Config.requireStone then return false end
+    return #Costs.resolve(pair, level, worldCtx) == 0
+end
+
+-- First pair in map order that a camp worker may take on its own: free, and
+-- WITHOUT conditions. Conditions are never evaluated here - their presence
+-- alone disqualifies the pair, so a night-only or in-water evolution keeps
+-- waiting for the player to trigger it deliberately.
+local function basePickPair(pairList, isAlpha, level, worldCtx)
+    for _, cand in ipairs(pairList) do
+        local conds = cand.conditions
+        if isAlpha and not swapTargetId(cand, true) then
+            -- no alpha form for this target: next candidate
+        elseif type(conds) == "table" and #conds > 0 then
+            -- conditioned pairs deserve their moment - never automatic here
+        elseif level < cand.minLevel then
+            -- not there yet
+        elseif pairIsFree(cand, level, worldCtx) then
+            return cand
+        end
+    end
+    return nil
+end
+
+-- One camp-worker transformation. Adapted from primedEvolve's
+-- despawn -> swap -> verify -> respawn skeleton, WITH the player-evolution
+-- benefits (IV bonus, full heal, damage protection through the swap,
+-- work-suitability refresh, rollback snapshot - this is the player's pal) and
+-- WITHOUT the wild baggage (no telegraph, no catch cancellation, no
+-- primedTriggered bookkeeping).
+--
+-- Accepted cost: rebuilding the body drops the pal's CURRENT WORK ASSIGNMENT.
+-- There is no Lua path that re-assigns a specific work slot, and the camp AI
+-- re-picks a task for the new body within moments - exactly what every worker
+-- does after a world reload.
+local function baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key, ownerUid)
+    baseRunSeq = baseRunSeq + 1
+    local myRun = baseRunSeq
+    baseBusyAt = os.clock()
+    -- The SHARED sequence lock. Every player-initiated path (F2, radial, net
+    -- request, auto-evolve, rollback) gates on lockBusy(), so taking it here
+    -- is what makes a base evolution unable to interleave with one of theirs -
+    -- and lockBusy's watchdog can free ours through currentAbort if a callback
+    -- of this run is ever lost.
+    sequenceRunning = true
+    sequenceStartedAt = os.clock()
+    sequenceBudgetS = BASE_SEQUENCE_BUDGET_S
+
+    local targetId = swapTargetId(pair, isAlpha) or pair.to
+    local done = false
+    local committed = false
+    -- snapshot inputs, read BEFORE the IV bonus lands on the param
+    local nickname = ""
+    pcall(function()
+        nickname = param.SaveParameter.NickName
+            and param.SaveParameter.NickName:ToString() or ""
+    end)
+    local talentsBefore = readTalents(param)
+
+    -- Damage protection for the whole swap window, resolved through the
+    -- HANDLE instead of an otomo holder (a camp worker has none): the old
+    -- body, the actor-less gap and the fresh body are all covered, with the
+    -- same HP re-top the player path gets. Registered per individual, so a
+    -- player-initiated evolution of the same pal supersedes it cleanly.
+    local prot = startProtection(param, nil, key,
+        "base " .. pair.from .. ">" .. pair.to,
+        function()
+            if handle and handle:IsValid() then return handle:TryGetIndividualActor() end
+            return nil
+        end)
+
+    -- restore=false: the world (or the handle) is tearing down - end the
+    -- window without touching anything the dying side owns, exactly the rule
+    -- performEvolution's abandonOnTeardown follows. Closing with restore=true
+    -- there would re-top HP on a mid-teardown param, which is the native-fault
+    -- class this whole file guards against. Default (no argument, including
+    -- the watchdog's pcall(currentAbort)) is a normal restoring close.
+    local function finishBase(restore)
+        if done then return end
+        done = true
+        local restoring = (restore ~= false)
+        if prot then pcall(function() prot.stop(restoring) end) end
+        if restoring and not committed then
+            -- belt, mirroring the wild path: a body that never passed a
+            -- restore site must never be left in the world undamageable
+            pcall(function()
+                local a = nil
+                if handle and handle:IsValid() then a = handle:TryGetIndividualActor() end
+                if a and a:IsValid() then setActorDamageable(a, true) end
+            end)
+        end
+        -- only THIS run's finish may clear the stamps: the tick's watchdog can
+        -- have started a newer run over a stale one
+        if baseRunSeq == myRun then
+            baseBusyAt = nil
+            sequenceRunning = false
+            currentAbort = nil
+        end
+    end
+    currentAbort = finishBase
+
+    if not (mgr and mgr:IsValid() and handle and handle:IsValid()
+        and actor and actor:IsValid() and param and param:IsValid()) then
+        finishBase()
+        return
+    end
+
+    local oldX, oldY, oldZ, oldYaw = nil, nil, nil, 0
+    pcall(function()
+        local loc = actor:K2_GetActorLocation()
+        oldX, oldY, oldZ = loc.X, loc.Y, loc.Z
+    end)
+    pcall(function() oldYaw = actor:K2_GetActorRotation().Yaw end)
+    if not (oldX and oldY and oldZ) then
+        finishBase()
+        return
+    end
+
+    -- No telegraph and no freeze. There is no capture window to open here,
+    -- and skipping the freeze means the "despawn not confirmed" branch has
+    -- NOTHING to restore - the worker simply carries on working - while the
+    -- success path destroys the body a moment later anyway.
+    Log(string.format("Base pal evolving: %s (Lv %d) -> %s", pair.from, level, pair.to))
+    pcall(function() mgr:DespawnCharacterByHandle(handle, nil) end)
+    pollUntil(150, 2000, function()
+        -- the handle can be freed under us (leaving for the title screen
+        -- mid-sequence): a UFunction call on a torn-down UObject faults
+        -- natively, past this pcall. Ending the poll routes into the doneFn
+        -- below, whose handle check finishes without touching anything.
+        if not (handle and handle:IsValid()) then return true end
+        local cur = nil
+        pcall(function() cur = handle:TryGetIndividualActor() end)
+        return not (cur and cur:IsValid())
+    end, function(despawned)
+        if done then return end
+        -- stage shield: an unexpected engine error must release the stamps and
+        -- the shared lock, never strand the feature for the session
+        local okStage, errStage = pcall(function()
+            if not (mgr and mgr:IsValid() and handle and handle:IsValid()) then
+                finishBase(false) -- world/handles died mid-teardown: touch nothing
+                return
+            end
+            if not despawned then
+                Log("Base pal: despawn not confirmed - evolution abandoned")
+                finishBase()
+                return
+            end
+            -- Everything that made this pal a candidate is re-checked at the
+            -- mutation boundary: ownership, camp assignment and species can
+            -- all change while the teardown runs (the player can pull the pal
+            -- out of the camp). A surprise that leaves the pal camp-resident
+            -- puts the OLD form back rather than leave the individual
+            -- bodiless; the one that hands the pal to ANOTHER flow (the camp
+            -- id clearing) deliberately does not - see there.
+            local function respawnOldForm(why)
+                Log("Base pal: " .. why .. " - respawning the old form")
+                pcall(function()
+                    mgr:SpawnCharacterByHandle(handle,
+                        primedSpawnParams(oldX, oldY, oldZ, oldYaw), nil)
+                end)
+                finishBase()
+            end
+            if not (param and param:IsValid()) then
+                finishBase()
+                return
+            end
+            if not isOwned(param) then
+                respawnOldForm("no longer owned")
+                return
+            end
+            -- The ACTOR is gone here, so only the property can answer; an
+            -- unreadable marker is not evidence of a change (the candidate
+            -- gate already proved this pal was assigned) - only a definite
+            -- false aborts. And this abort does NOT respawn: the camp id
+            -- cleared because the player pulled the pal into their party or
+            -- box during the despawn window, so that flow owns the body now -
+            -- spawning one here would leave a ghost/duplicate in the world.
+            -- (The wild path's analogous ownership-changed branch declines to
+            -- respawn for the same reason.)
+            if baseCampAssigned(param, nil) == false then
+                Log("Base pal: left the camp mid-sequence - evolution abandoned")
+                finishBase()
+                return
+            end
+            local okId, curId, curAlpha = pcall(function()
+                return baseCharacterId(param:GetCharacterID():ToString())
+            end)
+            if not okId or curId ~= pair.from or curAlpha ~= isAlpha then
+                respawnOldForm("identity check failed after despawn")
+                return
+            end
+            local okSwap = pcall(function()
+                param.SaveParameter.CharacterID = FName(targetId)
+                param.SaveParameterMirror.CharacterID = FName(targetId)
+            end)
+            local idNow = ""
+            pcall(function() idNow = param:GetCharacterID():ToString() end)
+            if not okSwap or idNow ~= targetId then
+                respawnOldForm("swap failed")
+                return
+            end
+            committed = true
+            if prot then prot.swapCommitted = true end
+            -- the player's own pal: the same benefits an F2 evolution grants
+            applyIvBonus(param)
+            pcall(function() param:FullRecoveryHP() end)
+            refreshWorkSuitability(param, nil, nil)
+            -- Rollback entry, identical in shape to performEvolution's. The
+            -- uid is the pal's OWNER (which is what rollbackLast matches
+            -- against), not a requester - nobody asked for this one.
+            table.insert(snapshots, {
+                key = key,
+                from = isAlpha and (BOSS_PREFIX .. pair.from) or pair.from,
+                to = targetId, level = level, nickname = nickname,
+                ivHP = talentsBefore.Talent_HP, ivMelee = talentsBefore.Talent_Melee,
+                ivShot = talentsBefore.Talent_Shot, ivDefense = talentsBefore.Talent_Defense,
+                uid = ownerUid,
+            })
+            saveSnapshots()
+            -- rebuild the body as the new species at the same spot (this is
+            -- the step that drops the work assignment - see the header note)
+            pcall(function()
+                mgr:SpawnCharacterByHandle(handle,
+                    primedSpawnParams(oldX, oldY, oldZ, oldYaw), nil)
+            end)
+            pollUntil(150, 5000, function()
+                -- same freed-handle guard as the despawn poll above
+                if not (handle and handle:IsValid()) then return true end
+                local na = nil
+                pcall(function() na = handle:TryGetIndividualActor() end)
+                return (na and na:IsValid()) == true
+            end, function(spawned)
+                if done then return end
+                local okDone, errDone = pcall(function()
+                    if not (handle and handle:IsValid()) then
+                        finishBase(false) -- world died during the respawn wait
+                        return
+                    end
+                    if not spawned then
+                        -- the swap is committed AND saved; the individual
+                        -- persists and the camp brings its workers back
+                        Log("Base pal: respawn did not confirm (" .. targetId .. ")")
+                        finishBase()
+                        return
+                    end
+                    local na = nil
+                    pcall(function() na = handle:TryGetIndividualActor() end)
+                    if na and na:IsValid() then
+                        refreshWorkSuitability(param, nil, na)
+                    end
+                    announceBaseEvolution(pair, targetId, level, ownerUid)
+                    -- the protection window rides onto the fresh body through
+                    -- the handle resolver; hold it a moment longer so the new
+                    -- form cannot be shot down while it settles into the camp
+                    local released = false
+                    LoopAsync(BASE_SETTLE_MS, function()
+                        if released then return true end
+                        released = true
+                        ExecuteInGameThread(function()
+                            local okFin, errFin = pcall(finishBase)
+                            if not okFin then
+                                Log("base finish FAIL: " .. tostring(errFin))
+                            end
+                        end)
+                        return true
+                    end)
+                end)
+                if not okDone then
+                    Log("Base respawn stage FAIL: " .. tostring(errDone))
+                    finishBase()
+                end
+            end)
+        end)
+        if not okStage then
+            Log("Base swap stage FAIL: " .. tostring(errStage))
+            finishBase()
+        end
+    end)
+end
+
+-- One sweep. Steady state (registry armed): an IsValid sweep over the cached
+-- player controllers, an IsValid sweep over the cached monster registry, and
+-- per actor a param fetch plus TWO property reads (owner guid, camp guid)
+-- before anything else is touched - zero MONSTER scans, and on standalone zero
+-- scans of any kind (a multiplayer host still pays the shared controller
+-- cache's 30s join-detection refresh, see livePlayerControllers). The
+-- per-worker tail (otomo set, pair pick, cost check) is paid only for actual
+-- camp workers, at most BASE_SCAN_BUDGET of them, and at most ONE evolution
+-- is launched per sweep.
+-- Returns "noplayers" so the arming loop can back off on an empty server.
+local function baseEvolveTick()
+    if baseBusyAt then
+        -- watchdog: a dropped callback must not kill the feature for the
+        -- session (primedTick and lockBusy exist for the same reason)
+        if (os.clock() - baseBusyAt) > BASE_WATCHDOG_S then
+            Log("Base evolution stuck - watchdog releasing the slot")
+            baseBusyAt = nil
+        else
+            return
+        end
+    end
+    if ServerCheck.blocked() then return end
+    if not cachedWorldAuthority() then return end
+    -- never interleave: the player's own sequence lock and the wild scanner's
+    -- single-flight stamp both win over a base evolution nobody is waiting for
+    if lockBusy() then return end
+    if primedBusyAt then return end
+    -- yield to the player exactly as the summoned-pal poller does: this
+    -- sweep takes the SHARED lock, so firing it while an F2 confirm is armed
+    -- (or seconds after a manual pick) would answer their press with
+    -- "evolution already running". Pure Lua reads, no scan.
+    if Evolution.isArmed() then return end
+    if (os.clock() - lastManualActionAt) < 10 then return end
+
+    local pcs = livePlayerControllers()
+    if #pcs == 0 then return "noplayers" end
+
+    local cfg = Config.autoEvolve or {}
+    local intervalS = math.max(15, tonumber(cfg.baseIntervalSeconds) or 45)
+
+    -- actor list: the monster registry when it is armed (cached refs, no
+    -- scan), else ONE FindAllOf - affordable at this cadence, and it is the
+    -- dedicated-server case, where the registry only ever arms from the
+    -- combat-gated wild tick. Same fallback shape primedTick uses.
+    local list = primedScanList()
+    if not list then
+        if primedActorClass then
+            list = FindAllOf(primedActorClass)
+        else
+            for _, cname in ipairs(PRIMED_CLASSES) do
+                list = FindAllOf(cname)
+                if list and #list > 0 then
+                    primedActorClass = cname
+                    break
+                end
+            end
+        end
+    end
+    if not list then return end
+    local n = #list
+    if n == 0 then return end
+
+    local now = os.clock()
+    local budget = BASE_SCAN_BUDGET
+    local otomoKeys = nil -- built once, on the first genuine camp worker
+
+    local function consider(actor)
+        if not (actor and actor:IsValid()) then return false end
+        local param = paramOf(actor)
+        if not (param and param:IsValid()) then return false end
+        -- the INVERSE of the wild filter: base pals are OWNED
+        if not isOwned(param) then return false end
+        if not isBaseAssigned(param, actor) then return false end
+        -- a player character carries no camp id and the list is monster-shaped
+        -- by construction, but the save parameter answers it outright:
+        -- FPalIndividualCharacterSaveParameter { bool IsPlayer; }
+        local isPlayerChar = false
+        pcall(function() isPlayerChar = param.SaveParameter.IsPlayer == true end)
+        if isPlayerChar then return false end
+        if isOtomoPal(actor) then return false end
+        -- from here the work is per-CAMP-WORKER, which is what the budget
+        -- bounds; every disqualifier above is cheap and stays unbudgeted
+        budget = budget - 1
+        local key = individualKey(param)
+        if key == "" then return false end
+        -- mid-sequence: a live protection window means this individual is
+        -- already inside somebody's evolution
+        if activeProtections[key] then return false end
+        if otomoKeys == nil then otomoKeys = summonedOtomoKeys(pcs) end
+        if otomoKeys[key] then return false end
+        local hidden = false
+        pcall(function() hidden = actor:IsHidden() == true end)
+        if hidden then return false end -- inside a sphere or otherwise staged
+        local id, isAlpha = baseCharacterId(param:GetCharacterID():ToString())
+        local pairList = Config.findPairs(id)
+        if not pairList or #pairList == 0 then return false end
+        local level = 0
+        pcall(function() level = param:GetLevel() end)
+        -- withdraw-to-cancel snooze, honoured exactly as the summoned-pal
+        -- poller honours it: the player pulled THIS individual out of an
+        -- evolution at this level, and assigning it to a camp afterwards must
+        -- not perform the very evolution they just cancelled, off-screen.
+        -- Hands off until it levels past that.
+        local snoozedLvl = autoSnooze[key]
+        if snoozedLvl then
+            if level <= snoozedLvl then return false end
+            autoSnooze[key] = nil
+        end
+        local pair = basePickPair(pairList, isAlpha, level, actor)
+        if not pair then return false end
+        -- per-individual spacing with the same id-aware backoff auto-evolve
+        -- uses: a standing failure doubles the wait instead of retrying every
+        -- sweep, while a pal that SUCCEEDED (its species changed) is back to
+        -- base spacing for the next stage of its chain
+        local entry = baseAttemptAt[key]
+        if entry then
+            local wait = intervalS
+            if entry.id == pair.from then
+                wait = math.max(intervalS,
+                    math.min(900, intervalS * (2 ^ math.min(entry.tries - 1, 6))))
+            end
+            if (now - entry.t) < wait then return false end
+        end
+        local mgr = findManager(actor)
+        if not mgr then return false end
+        local handle = nil
+        pcall(function() handle = mgr:GetIndividualHandleFromCharacterParameter(param) end)
+        if not (handle and handle:IsValid()) then return false end
+        -- prune before insert so a long session cannot grow the table unbounded
+        local pruneAfter = math.max(1800, intervalS * 8)
+        for k, e in pairs(baseAttemptAt) do
+            if (now - e.t) > pruneAfter then baseAttemptAt[k] = nil end
+        end
+        baseAttemptAt[key] = {
+            t = now, id = pair.from,
+            tries = (entry and entry.id == pair.from) and (entry.tries + 1) or 1,
+        }
+        baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key,
+            ownerUidString(param))
+        return true
+    end
+
+    -- circular sweep from a rotating start, exactly like the wild scanner: a
+    -- camp bigger than the budget still gets every worker examined within a
+    -- few sweeps, no matter how crowded the head of the actor list is
+    local start = baseScanOffset % n
+    local advanced = 0
+    for step = 0, n - 1 do
+        if budget <= 0 then break end
+        advanced = step + 1
+        if consider(list[((start + step) % n) + 1]) then break end
+    end
+    baseScanOffset = (start + advanced) % n
+    if Config.devMode and budget < BASE_SCAN_BUDGET then
+        Log(string.format("[baseevolve] examined %g camp workers of %g actors",
+            BASE_SCAN_BUDGET - budget, n))
+    end
+end
+
 function Evolution.rollbackLast(playerCtx)
+    -- rolling back IS reaching for evolution: the pollers must yield for the
+    -- usual window afterwards, or the base sweep can re-evolve a camp pal the
+    -- player just undid. Stamped before the lock gate, like Evolution.check.
+    lastManualActionAt = os.clock()
     local function say(msg)
         Log(msg)
         if playerCtx then Role.chat(playerCtx, msg) end
@@ -3501,20 +4198,7 @@ function Evolution.init()
     if primedCfg.enabled then
         local primedMs = math.floor(math.max(1000,
             (tonumber(primedCfg.scanIntervalSeconds) or 2) * 1000))
-        -- Pawn-cache invalidation without a scan: a controller appearing means
-        -- a player joined, or the local player entered a new world. Native
-        -- class, a handful of instances, no BP class-load storm to ride - the
-        -- same init-time notify pattern benchfilter.lua ships. The monster
-        -- registry's notify is NOT safe here; it rides the two-polls gate
-        -- further down. The callback is minimal: flip a flag, nothing else.
-        local okPcNotify = pcall(NotifyOnNewObject, "/Script/Pal.PalPlayerController",
-            function()
-                pcall(function() primedPcDirty = true end)
-            end)
-        if not okPcNotify then
-            Log("[primed] controller notify unavailable - pawn cache relies on "
-                .. "empty/age refresh")
-        end
+        armPcNotify()
         local idleSkips = 0
         LoopAsync(primedMs, function()
             if idleSkips > 0 then
@@ -3546,6 +4230,57 @@ function Evolution.init()
             primedMs / 1000, tonumber(primedCfg.chance) or 10))
     end
 
+    -- base-pal auto-evolve: an AUTHORITY feature like the wild scanner (camps
+    -- are world simulation), so it arms OUTSIDE the keybind gate and runs on
+    -- dedicated servers too. It also respects the master autoEvolve switch.
+    -- Same off-thread pre-gates: a pure client never settles "local", and an
+    -- empty server backs off through the noplayers skip counter.
+    local baseCfg = Config.autoEvolve or {}
+    local baseArmed = (baseCfg.enabled == true) and (baseCfg.basePals ~= false)
+    if baseArmed then
+        local baseMs = math.floor(math.max(15000,
+            (tonumber(baseCfg.baseIntervalSeconds) or 45) * 1000))
+        armPcNotify()
+        local baseIdleSkips = 0
+        LoopAsync(baseMs, function()
+            if baseIdleSkips > 0 then
+                baseIdleSkips = baseIdleSkips - 1
+                return false
+            end
+            if not Role.isDedicated() and ServerCheck.getStatus() ~= "local" then
+                return false
+            end
+            -- pure-Lua lock peek: while any evolution runs there is nothing
+            -- for this sweep to do, and entering the game thread just to be
+            -- turned away churns transient callback refs. Bounded by the
+            -- sequence budget so a leaked lock cannot strand the feature -
+            -- past it the tick runs and lockBusy's watchdog frees it.
+            if sequenceRunning
+                and (os.clock() - sequenceStartedAt) < sequenceBudgetS then
+                return false
+            end
+            ExecuteInGameThread(function()
+                local t0 = Config.devMode and os.clock() or nil
+                local ok, res = pcall(baseEvolveTick)
+                if t0 then recordTick("baseevolve", os.clock() - t0) end
+                if not ok then
+                    Log("base auto-evolve FAIL: " .. tostring(res))
+                elseif res == "noplayers" then
+                    baseIdleSkips = 4 -- empty server: ease off
+                end
+            end)
+            return false
+        end)
+        if Config.devMode then
+            LoopAsync(60000, function()
+                reportTicks("baseevolve")
+                return false
+            end)
+        end
+        Log(string.format("base auto-evolve armed (every %gs, free condition-less pairs)",
+            baseMs / 1000))
+    end
+
     -- Level-up notification: fires ONCE per individual and target once the
     -- threshold is reached.
     -- The hook may ONLY be registered once the player pawn exists: the 1.0
@@ -3558,13 +4293,15 @@ function Evolution.init()
     local notified = {}
     local hookRegistered = false
     local stablePolls = 0
-    -- The primed scanner's monster registry rides the SAME two-stable-polls
-    -- gate, but has its own completion state: it additionally waits for world
-    -- authority to settle. Attempts are bounded so a process that never gets
-    -- authority (a pure client - where the scanner's own pre-gate means the
-    -- registry would never be read or swept anyway) stops polling instead of
-    -- churning transient ExecuteInGameThread refs forever.
-    local registryDone = not primedCfg.enabled
+    -- The monster registry rides the SAME two-stable-polls gate, but has its
+    -- own completion state: it additionally waits for world authority to
+    -- settle. Attempts are bounded so a process that never gets authority (a
+    -- pure client - where both scanners' pre-gates mean the registry would
+    -- never be read or swept anyway) stops polling instead of churning
+    -- transient ExecuteInGameThread refs forever. BOTH readers arm it: with
+    -- Primed Pals off, the base sweep is the one that would otherwise be left
+    -- paying a FindAllOf every pass.
+    local registryDone = not (primedCfg.enabled or baseArmed)
     local registryAttempts = 0
     local REGISTRY_ATTEMPT_BUDGET = 24 -- ~2 minutes at the 5s cadence below
     local function tryArmRegistry()

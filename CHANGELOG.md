@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-07-26 (community build, with the author's permission)
+
+### Added
+
+- Base pals evolve too (`autoEvolve.basePals`, on by default, cadence `autoEvolve.baseIntervalSeconds`): a pal assigned to a base camp now auto-evolves when it reaches the level for a free evolution that demands no special conditions - the working Cattiva that hits 19 simply becomes a Naughty Cat between hauls. Condition-gated pairs are deliberately excluded (their moments belong to play), costed pairs never auto-fire, and a withdraw-cancelled evolution stays cancelled even if the pal is then sent to work. Evolved workers get the full treatment - IV bonus, full heal, protection through the swap, a rollback snapshot owned by the pal's owner, and a log/notify line since it happens off-screen. The camp may hand the evolved pal a different job afterwards (its work suitabilities changed, after all). Authority-side; respects the master `autoEvolve.enabled`; a background base evolution always yields to any player's manual evolution or rollback, including connected guests'.
+
 ## [1.5.1] - 2026-07-26 (community build, with the author's permission)
 
 ### Changed
