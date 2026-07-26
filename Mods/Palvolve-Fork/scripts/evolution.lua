@@ -33,7 +33,7 @@ local STATE_FILE = (function()
             if root then path = root .. "\\palvolve_state.lua" end
         end
     end)
-    return path or "ue4ss\\Mods\\Palvolve\\palvolve_state.lua"
+    return path or "ue4ss\\Mods\\Palvolve-Fork\\palvolve_state.lua"
 end)()
 
 local function Log(msg)

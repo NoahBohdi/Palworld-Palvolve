@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.4.7] - 2026-07-25 (community build, with the author's permission)
+
+### Changed
+
+- The fork now installs as its own mod, **`Palvolve-Fork`**, instead of replacing the original's `Palvolve` folder - both script halves carry the new name (`UE4SS\Mods\Palvolve-Fork` and `PalSchema\mods\Palvolve-Fork`), so the Steam Workshop original and this build can be installed side by side and switched in `mods.txt`. Enable exactly one at a time (`Palvolve-Fork : 1` / `Palvolve : 0` or the reverse) - both at once would double every hook. Rollback snapshots (`palvolve_state.lua`) live inside the mod folder and move with it; your `config_user.lua` under `Saved\Palvolve` is shared by both builds, which is intended - the original simply ignores the fork-only settings. No gameplay changes.
+
 ## [1.4.6] - 2026-07-24 (community build, with the author's permission)
 
 ### Added
