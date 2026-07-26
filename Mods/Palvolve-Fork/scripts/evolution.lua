@@ -1416,9 +1416,11 @@ local function performEvolution(p)
                             -- post-commit exit with no reveal signal: the
                             -- success line already reached the requester, so
                             -- qualify it (pcSender passed IsValid at the top
-                            -- of this tick; the swap itself is committed)
-                            announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
+                            -- of this tick; the swap itself is committed).
+                            -- watcherDone is set FIRST so a raising announce
+                            -- could never re-enter this exit every tick
                             watcherDone = true
+                            announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
                         end
                     elseif phase == "activate" then
                         local cand = nil
@@ -1427,8 +1429,9 @@ local function performEvolution(p)
                             stopProtection(true)
                             -- fresh actor vanished before the reveal: the same
                             -- post-commit no-reveal exit as the timeout above
-                            announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
+                            -- (watcherDone first, same re-entry immunity)
                             watcherDone = true
+                            announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
                             return
                         end
                         -- Read the new pal's SCALED COLLISION capsule - the
