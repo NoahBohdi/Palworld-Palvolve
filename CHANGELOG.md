@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.4.9] - 2026-07-25 (community build, with the author's permission)
+
+### Fixed
+
+- The Pal Alchemy Workbench showed blank recipe tiles after 1.4.7: the fork's item and building icons are registered under the mod's folder name, and the 1.4.7 rename to `Palvolve-Fork` left the item definitions pointing at the old `Palvolve` icon namespace. All 21 icon references now use the new namespace and the bench renders its stones, essences and the extractor normally again.
+
 ## [1.4.8] - 2026-07-25 (community build, with the author's permission)
 
 ### Fixed
