@@ -73,6 +73,14 @@ return {
             ["palpediaTabLabel"] = "Evolutions",
             ["adaptationTag"] = "Adaptation",
             ["evolutionTag"] = "Evolution",
+            -- HAND-ADDED (v1.6.1), not yet in pipeline/mod-messages.json: add
+            -- them there before the next regeneration or they disappear from
+            -- here. evolution.lua carries the same three English templates as a
+            -- fallback (PROMPT_FALLBACK) so a regeneration without them degrades
+            -- to English text rather than printing the raw key.
+            ["evolvedPrompt"] = "%s evolved into %s! (Lv %s)",
+            ["evolvedPromptBase"] = "Base pal %s evolved into %s! (Lv %s)",
+            ["evolvedNeedsResummon"] = "%s evolved into %s - if it did not reappear, resummon it to see the new form",
             ["cancelWithdrawn"] = "Evolution cancelled - the pal was withdrawn",
             ["cancelWithdrawnRefunded"] = "Evolution cancelled - the pal was withdrawn; cost refunded",
             ["reachedLevel"] = "%s reached level %d and can evolve into %s!%s (press %s)",

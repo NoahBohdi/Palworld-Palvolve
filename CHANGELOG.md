@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-07-26 (community build, with the author's permission)
+
+### Added
+
+- Your pals tell you when they evolve (`evolveNotify`, on by default): the moment an evolution commits, a line lands in the game's own notice feed - the corner stream that reports catches and level-ups - reading "Cattiva evolved into Naughty Cat! (Lv 19)". It fires for every pal you own and every way one can change: the F2 confirm, the radial pick, auto-evolve, and the camp worker that transformed between hauls while you were three regions away. Wild and primed evolutions stay silent, as they should - those pals are nobody's. On a server the prompt follows the pal's OWNER rather than the machine doing the work: the host relays the sentence over the mod's own channel and your client renders it locally. A private chat line carries the same sentence alongside the notice (`evolveNotify.chatFallback`, on): no mod can see whether the game actually drew the notice, so the chat line is what guarantees you are told - set it to `false` for the notice alone. Turn the whole thing off and an evolution is still written to the log, as before. And when an evolution commits but the pal does not come back (a rare respawn failure), you now get told to resummon it instead of watching it vanish.
+
+### Fixed
+
+- A guest evolving a pal on a listen host used to see absolutely nothing - no prompt, no chat line, no phase signals - and had to open the pal's page to discover it had worked. That path now announces like every other one.
+- Base-camp evolution notices come from the message catalog. They were the one player-facing line in the mod still hardcoded inline; they now go through the same lookup as the rest, so a translation only has to land in the catalog. The English text is what ships today - like several newer lines, these keys are not translated yet.
+
 ## [1.6.0] - 2026-07-26 (community build, with the author's permission)
 
 ### Added

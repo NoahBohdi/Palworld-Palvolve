@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.6.0",
+    modVersion = "1.6.1",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -158,6 +158,38 @@ local Config = {
         baseIntervalSeconds = 45, -- camp sweep cadence (clamped to >= 15s);
                                -- deliberately slow - a base evolution has no
                                -- prompt to race and no player waiting on it
+    },
+
+    -- Evolution prompts: when one of YOUR pals finishes evolving, you are told
+    -- on screen - "Cattiva evolved into Naughty Cat! (Lv 19)". The line goes
+    -- into the game's own notice stream (the corner feed that reports catches
+    -- and level-ups), so it looks native and never interrupts play. Covers
+    -- every owned context: your manual F2/radial evolutions, auto-evolve, and
+    -- base-camp workers - which is the whole point, since a camp evolution
+    -- happens off-screen. On a server the prompt reaches the pal's OWNER
+    -- wherever they are: the host relays the sentence over the mod's own
+    -- channel and the owner's client renders its own toast, backed by a private
+    -- chat line. Wild and primed evolutions stay silent - those pals are not
+    -- yours.
+    --
+    -- chatFallback (on) sends that private chat line ALONGSIDE the notice, not
+    -- only when the notice fails: whether the game actually drew the notice is
+    -- not observable from a mod (the widget is spawned Blueprint-side), so the
+    -- chat line is what guarantees you are told at all. Turn it off for the
+    -- notice alone and no duplicated sentence - on every path, local and
+    -- server alike. enabled = false silences both surfaces, and the evolution
+    -- is still recorded in the UE4SS log.
+    --
+    -- On a SERVER the two settings sit on different machines: your own
+    -- enabled = false stops the notice being drawn on your screen (the relayed
+    -- prompt is checked against YOUR config, not the host's), while the private
+    -- chat line that backs it up is the host's call via its chatFallback - the
+    -- host cannot read your config, and a mod cannot unsend a system chat line.
+    -- The sentence is built on the host, so it arrives in the HOST's game
+    -- language (see i18n.lua).
+    evolveNotify = {
+        enabled = true,
+        chatFallback = true,
     },
 
     -- Evolution info on the pal status page: the detail overlay (a pal's
@@ -1793,6 +1825,15 @@ if user then
         end
         for _, k in ipairs({ "intervalSeconds", "cooldownSeconds", "baseIntervalSeconds" }) do
             if user.autoEvolve[k] ~= nil then Config.autoEvolve[k] = user.autoEvolve[k] end
+        end
+    end
+    if type(user.evolveNotify) == "table" then
+        -- both keys are booleans, coerced like the sections above
+        if user.evolveNotify.enabled ~= nil then
+            Config.evolveNotify.enabled = user.evolveNotify.enabled == true
+        end
+        if user.evolveNotify.chatFallback ~= nil then
+            Config.evolveNotify.chatFallback = user.evolveNotify.chatFallback == true
         end
     end
     if type(user.evolveProtection) == "table" then

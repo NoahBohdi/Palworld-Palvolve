@@ -121,6 +121,11 @@ end
 -- return value, which works from Lua - unlike out-params in this build.
 -- Used for radial labels AND every player-facing message, so the chat
 -- reasons show "Pengullet Lux", never "Penguin_Electric".
+-- Alpha character ids are the base id under this prefix. Declared here (rather
+-- than beside baseCharacterId/alphaTargetId further down) because the evolution
+-- prompt below needs it to name an alpha's target species.
+local BOSS_PREFIX = "BOSS_"
+
 local displayNameCache = {}
 local function palDisplayName(id)
     local cached = displayNameCache[id]
@@ -166,6 +171,180 @@ local function prewarmNames(id)
         end)
         return false
     end)
+end
+
+-- ---------------------------------------------------------------- evolution prompt
+
+-- FText from a Lua string. UE4SS resolves the engine converter behind FText()
+-- once per session; if that first lookup ran before init it stays broken, so
+-- fall back to the engine's own string->text converter for a fresh lookup.
+-- Deliberately duplicated per module (servercheck.lua:67 is the original).
+local function toText(s)
+    local ok, t = pcall(FText, s)
+    if ok and t then return t end
+    local converted = nil
+    pcall(function()
+        local ktl = StaticFindObject("/Script/Engine.Default__KismetTextLibrary")
+        if ktl and ktl:IsValid() then converted = ktl:Conv_StringToText(s) end
+    end)
+    return converted
+end
+
+-- Which surface actually carried the first prompt of the session. Logged
+-- unconditionally once (a devMode-only proof line proves nothing on a user's
+-- machine); every later outcome is devMode-only so the log stays quiet.
+local notifyProofDone = false
+local function notifyProof(surface)
+    if notifyProofDone and not Config.devMode then return end
+    notifyProofDone = true
+    Log("[notify] evolution prompt delivered via " .. surface)
+end
+
+-- The game's OWN notice stream for the player sitting at THIS machine:
+-- UPalLogManager::AddLog (PalLogManager.h:90-91), the surface vanilla uses for
+-- "you caught a Pal" style lines. Free-form FText, so it can carry the
+-- sentence; FText is mandatory here (the FString-taking chat surfaces crash
+-- natively on FText userdata - role.lua:134-135 - so never cross the two).
+--
+-- Returns true when the log manager ACCEPTED the line - which is emphatically
+-- not "the player saw something". The widget is instantiated Blueprint-side by
+-- whatever subscribes to OnAddedImportantLogDelegate (PalLogManager.h:63); no
+-- reflected C++ path drives or observes it, so rendering cannot be verified from
+-- here at all. That is why the caller does not treat a true return as coverage:
+-- the chat line rides along by default rather than only on failure.
+local function localEvolutionToast(ownerCtx, msg, toId)
+    local shown = false
+    pcall(function()
+        local pc = ownerCtx and ownerCtx.pc
+        local util = palUtility()
+        if not (util and pc and pc:IsValid()) then return end
+        local mgr = util:GetLogManager(pc)
+        if not (mgr and mgr:IsValid()) then return end
+        local text = toText(msg)
+        if not text then return end
+        -- EPalLogContentToneType::Positive = 2 (EPalLogContentToneType.h:
+        -- Normal, Negative, Positive)
+        local data = { logToneType = 2 }
+        -- Portrait of the new species, best-effort only: the helper takes the
+        -- struct as UPARAM(Ref) (PalLogUtility.h:43-44) and a Lua-table
+        -- round-trip through an out-param is unproven in this build, so it gets
+        -- its OWN pcall - a failure (or a silent no-write) must never cost us
+        -- the prompt itself, which then simply renders without an icon.
+        pcall(function()
+            local lu = StaticFindObject("/Script/Pal.Default__PalLogUtility")
+            if lu and lu:IsValid() and toId then
+                lu:SetTextureToAdditionalDataFromCharacterID(pc, data, FName(toId))
+            end
+        end)
+        -- EPalLogPriority::Important = 2 (EPalLogPriority.h: None, Normal,
+        -- Important, VeryImportant)
+        local guid = mgr:AddLog(2, text, data)
+        -- AddLog returns the new entry's FGuid. A zero guid means the manager
+        -- refused the line - the one cheap signal on offer, so read it instead of
+        -- discarding the return. An unreadable guid is treated as accepted (no
+        -- regression on builds where the struct does not marshal back).
+        local zero = false
+        pcall(function()
+            if guid ~= nil then
+                zero = (guid.A == 0 and guid.B == 0 and guid.C == 0 and guid.D == 0)
+            end
+        end)
+        shown = not zero
+    end)
+    return shown
+end
+
+-- Message key per context, plus the English template as the last line of
+-- defence. These prompt keys were hand-added to i18n_static.lua's `en` catalog
+-- (which is GENERATED from Palvolve-Web/pipeline/mod-messages.json, a repo that
+-- is not part of this workspace). If that file is regenerated before the keys
+-- land upstream, I18n.msg finds no template and returns the KEY - the notice
+-- feed would read a literal "evolvedPrompt". promptMsg catches exactly that and
+-- formats the English sentence instead, so the worst case is untranslated text,
+-- never a debug token. Non-en locales fall back to English per key today, the
+-- same as adaptationTag/statusEvolveHeader/cancelWithdrawn before them.
+local PROMPT_KEYS = {
+    party = "evolvedPrompt",
+    base = "evolvedPromptBase",
+    resummon = "evolvedNeedsResummon",
+}
+local PROMPT_FALLBACK = {
+    evolvedPrompt = "%s evolved into %s! (Lv %s)",
+    evolvedPromptBase = "Base pal %s evolved into %s! (Lv %s)",
+    evolvedNeedsResummon = "%s evolved into %s - if it did not reappear, resummon it to see the new form",
+}
+local function promptMsg(key, ...)
+    local s = I18n.msg(key, ...)
+    if s == key then
+        local ok, formatted = pcall(string.format, PROMPT_FALLBACK[key] or key, ...)
+        if ok then return formatted end
+    end
+    return s
+end
+
+-- ONE emit for every owned-pal evolution, whoever owns it and wherever they
+-- are. kind = "party" (the player's own pal: manual F2, radial, auto-evolve,
+-- and the same paths driven by a remote requester), "base" (a camp worker) or
+-- "resummon" (a POST-commit reveal failure: the species did change, but no actor
+-- came back, so the success line already read has to be qualified).
+-- ownerCtx must already be resolved by the caller - the base path resolves it
+-- from the pal's stored owner uid, the party paths carry the requester's ctx -
+-- and nil is a legitimate value (base pal whose owner is not in this process),
+-- in which case the evolution is recorded in the log alone.
+--
+-- Surface contract, deliberately IDENTICAL for a local and a remote owner:
+--   enabled = false        -> UE4SS log only, nothing on screen anywhere
+--   chatFallback = true    -> notice toast AND the private chat line (default)
+--   chatFallback = false   -> toast attempt only; log alone if it does not land
+-- The chat line is not conditional on the toast failing, because "the toast
+-- failed" is not observable: AddLog returning a live guid only means the entry
+-- was queued (localEvolutionToast above). Without it, a build whose Blueprint
+-- side never spawns the widget would leave the owner with ZERO surfaces - and on
+-- the base path that would have been a regression, since 1.6.0 always chatted.
+-- The cost of the guarantee is one duplicated sentence for players who do see
+-- the toast, which chatFallback = false turns off - on both paths now, where it
+-- used to be silently ignored for remote owners.
+local function announceEvolution(ownerCtx, fromId, toId, level, kind)
+    -- An alpha's swap target is BOSS_<species>, which the localized name table
+    -- has no row for; name the species (the game marks alphas separately). The
+    -- portrait stamp still gets the raw id, which is the real CharacterID.
+    local function nameOf(id)
+        local s = tostring(id or "")
+        if s:sub(1, #BOSS_PREFIX) == BOSS_PREFIX then s = s:sub(#BOSS_PREFIX + 1) end
+        return palDisplayName(s)
+    end
+    -- level is config-derived on some paths: never %d
+    local lvl = math.floor(tonumber(level) or 0)
+    local msg = promptMsg(PROMPT_KEYS[kind] or PROMPT_KEYS.party,
+        nameOf(fromId), nameOf(toId), string.format("%g", lvl))
+    local off = not Config.evolveNotify or Config.evolveNotify.enabled == false
+    local remote = (ownerCtx ~= nil) and (ownerCtx.isLocal ~= true)
+    local wantChat = (not off) and (Config.evolveNotify.chatFallback ~= false)
+    -- The plain log line always happens - it is the record of the evolution
+    -- even with prompts switched off. Role.notify logs the same sentence
+    -- itself, so the remote path skips it here instead of printing it twice.
+    if off or not remote then Log(msg) end
+    if off then return end
+    if ownerCtx == nil then return end
+    if remote then
+        -- the owner's own client renders the toast from the relayed payload;
+        -- wantChat decides whether the private chat line rides along (that flag
+        -- was unreachable from Role.notify before, so it always did)
+        Role.notify(ownerCtx, msg, wantChat)
+        notifyProof(wantChat and "relay + private chat" or "relay only")
+        return
+    end
+    local toasted = localEvolutionToast(ownerCtx, msg, toId)
+    if wantChat then Role.chat(ownerCtx, "[Palvolve] " .. msg) end
+    if toasted and wantChat then
+        notifyProof("toast (queued) + chat")
+    elseif toasted then
+        notifyProof("toast (queued; chatFallback off)")
+    elseif wantChat then
+        notifyProof("chat only (log manager refused the toast)")
+    else
+        notifyProof("log only")
+    end
 end
 
 -- Otomo holder of a SPECIFIC player (never FindFirstOf: on a host with
@@ -645,7 +824,6 @@ end
 -- valid alpha targets - an id without a row cannot resolve its blueprint
 -- class (spawn/summon failure risk). Lucky ("shiny") status lives in
 -- SaveParameter.IsRarePal, which the in-place swap never touches.
-local BOSS_PREFIX = "BOSS_"
 local okBoss, BossSet = pcall(require, "boss_static")
 if not okBoss then BossSet = nil end
 
@@ -1134,6 +1312,24 @@ local function performEvolution(p)
         })
         saveSnapshots()
 
+        -- Tell the owner, at the one moment that is true on every path: the
+        -- species is committed and snapshotted. This single site covers local
+        -- manual (F2 and radial), local auto-evolve, and a REMOTE requester's
+        -- manual/auto evolve on both a dedicated server and a listen host -
+        -- the listen-host guest saw nothing at all before, because that path
+        -- sends no phase signals and the success message is dropped upstream.
+        --
+        -- HEADLESS IS THE ONE EXCEPTION and it is an ORDERING one: on a
+        -- dedicated server the client's "start" phase signal is what makes it
+        -- chat "Evolving into X..." and begin the ~20s dissolve/respawn re-play.
+        -- Both travel as reliable Client RPCs on the same connection, so they
+        -- arrive in send order - announcing here would tell the player it
+        -- FINISHED and only then that it is starting. The headless branch below
+        -- announces immediately after sendSignal("start") instead.
+        if not headless then
+            announceEvolution(playerCtx, pair.from, targetId, level, "party")
+        end
+
         -- Headless (dedicated server): the authoritative param swap is done.
         -- Do NOT touch the otomo lifecycle - on this path the pal was never
         -- despawned (the teardown is skipped headless), so it is still summoned
@@ -1156,6 +1352,10 @@ local function performEvolution(p)
             pcall(function() savedSlot = holder:GetSlotIndexByIndividualHandle(handle) end)
             setRevealFrozen(actor, true)
             NetChannel.sendSignal(pcSender, "start")
+            -- After the start signal, never before it: same connection, same
+            -- reliable channel, so the player reads "Evolving into X..." first
+            -- and the completion line second (see the note at the commit above).
+            announceEvolution(playerCtx, pair.from, targetId, level, "party")
             Log(string.format("EVOLVED (server): %s -> %s (level %d) - MP sequence", pair.from, pair.to, level))
             finishOk()
 
@@ -1213,6 +1413,11 @@ local function performEvolution(p)
                         elseif (os.clock() - (spawnedAt or 0)) > 5 then
                             Log("[mpseq] reload produced no new actor (timeout)")
                             stopProtection(true)
+                            -- post-commit exit with no reveal signal: the
+                            -- success line already reached the requester, so
+                            -- qualify it (pcSender passed IsValid at the top
+                            -- of this tick; the swap itself is committed)
+                            announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
                             watcherDone = true
                         end
                     elseif phase == "activate" then
@@ -1220,6 +1425,9 @@ local function performEvolution(p)
                         pcall(function() cand = handle:TryGetIndividualActor() end)
                         if not (cand and cand:IsValid()) then
                             stopProtection(true)
+                            -- fresh actor vanished before the reveal: the same
+                            -- post-commit no-reveal exit as the timeout above
+                            announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
                             watcherDone = true
                             return
                         end
@@ -1376,6 +1584,10 @@ local function performEvolution(p)
                             if na and na:IsValid() then setRevealFrozen(na, false) end
                         end)
                         stopProtection(true)
+                        -- the reveal never went out (watcherDone was still
+                        -- false): qualify the success line the requester
+                        -- already read - the swap is committed either way
+                        announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
                     end
                 end)
                 return watcherDone
@@ -1500,6 +1712,11 @@ local function performEvolution(p)
                         if not (a and a:IsValid()) then
                             Log(string.format("EVOLVED (data only): %s -> %s (level %d) - actor missing at reveal; please resummon manually",
                                 pair.from, pair.to, level))
+                            -- The owner already read the success prompt at the
+                            -- commit; the pal will not come back on its own, so
+                            -- qualify that line on screen instead of leaving a
+                            -- UE4SS console entry no player will ever see.
+                            announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
                             finishAbort()
                             return
                         end
@@ -1550,6 +1767,11 @@ local function performEvolution(p)
                 end)
                 Log(string.format("EVOLVED (data only): %s -> %s (level %d) - respawn not confirmed (got class '%s', expected id %s); summon rescue ok=%s",
                     pair.from, pair.to, level, cls, targetId, tostring(okRescue)))
+                -- Same retraction as the missing-actor branch above: the swap is
+                -- committed and the owner has already been told it succeeded, but
+                -- the body is unconfirmed. The wording holds whether or not the
+                -- summon rescue put the pal back.
+                announceEvolution(playerCtx, pair.from, targetId, level, "resummon")
                 finishAbort()
             end
         end
@@ -3417,20 +3639,14 @@ local function baseOwnerCtx(ownerUid)
     return nil
 end
 
--- It happened OFF-SCREEN, so it must be told: one plain log line always, plus
--- a visible line for the owner when their controller is reachable. Role.notify
--- carries the screen log + private chat to a REMOTE owner (and logs itself);
--- the local player gets the private chat line the summoned-pal poller uses.
+-- It happened OFF-SCREEN, so it must be told. Identity resolution stays here
+-- (baseOwnerCtx depends on the primed controller cache, which lives far below
+-- the shared helper); the localized sentence and the toast/notify/log routing -
+-- including the offline-owner degradation to a log line - belong to
+-- announceEvolution, so a base prompt looks like every other one.
 local function announceBaseEvolution(pair, targetId, level, ownerUid)
-    local msg = string.format("base pal evolved: %s -> %s (Lv %d)",
-        palDisplayName(pair.from), palDisplayName(pair.to), level)
     local ownerCtx = baseOwnerCtx(ownerUid)
-    if ownerCtx and not ownerCtx.isLocal then
-        Role.notify(ownerCtx, msg)
-    else
-        Log(msg)
-        if ownerCtx then Role.chat(ownerCtx, "[Palvolve] " .. msg) end
-    end
+    announceEvolution(ownerCtx, pair.from, targetId, level, "base")
     if Config.devMode then
         Log(string.format("[baseevolve] committed %s -> %s (Lv %d, owner %s)",
             pair.from, targetId, level, tostring(ownerUid)))

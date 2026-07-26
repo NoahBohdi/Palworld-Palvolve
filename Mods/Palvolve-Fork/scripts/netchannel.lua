@@ -41,10 +41,93 @@ local OP_EVOLVE_FREE = 8
 --            plays the grow/finale reveal
 local SIGNAL_PREFIX = "PVLV1|sig|"
 
+-- host -> client player-facing text, same invisible carrier. The host writes it
+-- through Role.notify; the client mod turns it into a real notice toast in this
+-- process (the log manager and the HUD service are client-side objects with no
+-- replication, so the sentence has to travel as text and be rendered here).
+-- The prefix itself is OWNED BY role.lua (its only producer) and read from there
+-- rather than repeated as a literal - the two halves of this wire contract have
+-- to move together, and a mismatch fails silently (chat still lands, the toast
+-- just never appears).
+local LOG_PREFIX = Role.LOG_PREFIX
+
 local function palUtility()
     local u = StaticFindObject("/Script/Pal.Default__PalUtility")
     if u and u:IsValid() then return u end
     return nil
+end
+
+-- FText from a Lua string; duplicated per module by convention (the original is
+-- servercheck.lua:67, which documents the stale-converter trap this guards).
+-- netchannel deliberately does not require evolution.lua (the dependency runs
+-- the other way), so the small toast attempt lives here too.
+local function toText(s)
+    local ok, t = pcall(FText, s)
+    if ok and t then return t end
+    local converted = nil
+    pcall(function()
+        local ktl = StaticFindObject("/Script/Engine.Default__KismetTextLibrary")
+        if ktl and ktl:IsValid() then converted = ktl:Conv_StringToText(s) end
+    end)
+    return converted
+end
+
+-- First delivery outcome is logged in any mode (a devMode-only proof line
+-- proves nothing on a user's machine); later ones are devMode-only.
+local toastProofDone = false
+local function toastProof(surface)
+    if toastProofDone and not Config.devMode then return end
+    toastProofDone = true
+    Log("[notify] relayed prompt delivered via " .. surface)
+end
+
+-- Render a relayed line in the game's own notice stream for the player at THIS
+-- machine. No chat fallback here: when the host has evolveNotify.chatFallback on
+-- (the default) it already sent a private chat line next to the payload
+-- (Role.notify), so a failure degrades to that; with chatFallback off the host
+-- deliberately wants the toast alone and a failure degrades to the log line.
+--
+-- evolveNotify.enabled is read from THIS process's config, not the host's: the
+-- setting is documented as a per-install switch, and the player who turned
+-- prompts off in their own config_user.lua must stay unprompted on someone
+-- else's server too. The relayed sentence is still written to the local log, so
+-- the evolution remains on record here as well.
+local function showRelayedToast(msg)
+    if not Config.evolveNotify or Config.evolveNotify.enabled == false then
+        Log("[notify] relayed prompt suppressed (evolveNotify.enabled=false): " .. tostring(msg))
+        return
+    end
+    -- the sentence reaches the local log on BOTH branches - the header comment
+    -- promises a local record whether or not the toast lands
+    Log("[notify] relayed prompt: " .. tostring(msg))
+    local shown = false
+    pcall(function()
+        local ctx = Role.localPlayerCtx()
+        local pc = ctx and ctx.pc
+        local util = palUtility()
+        if not (util and pc and pc:IsValid()) then return end
+        local mgr = util:GetLogManager(pc)
+        if not (mgr and mgr:IsValid()) then return end
+        local text = toText(msg)
+        if not text then return end
+        -- EPalLogPriority::Important = 2, EPalLogContentToneType::Positive = 2
+        -- (EPalLogPriority.h / EPalLogContentToneType.h member order)
+        local guid = mgr:AddLog(2, text, { logToneType = 2 })
+        -- AddLog hands back the new entry's FGuid; a zero guid means the manager
+        -- refused the line. That is the only signal available - a non-zero guid
+        -- proves the entry was QUEUED, never that a widget rendered (the widget
+        -- is spawned Blueprint-side off OnAddedImportantLogDelegate, which no
+        -- reflected path can observe) - so the proof line stays honest below.
+        local zero = false
+        pcall(function()
+            if guid ~= nil then
+                zero = (guid.A == 0 and guid.B == 0 and guid.C == 0 and guid.D == 0)
+            end
+        end)
+        shown = not zero
+    end)
+    toastProof(shown and "toast (queued; render unverifiable)"
+        or "toast refused - the host chat line (if the host enabled it) is the only surface")
 end
 
 -- Engine net mode read from a world context object: true on any authority
@@ -373,7 +456,16 @@ function NetChannel.initClient(onSignal, onPong)
                 pcall(function()
                     local text = ""
                     pcall(function() text = Message:get():ToString() end)
-                    if text and text:sub(1, #SIGNAL_PREFIX) == SIGNAL_PREFIX then
+                    if not text then return end
+                    -- This hook sees EVERY screen log, so both tests are plain
+                    -- prefix compares (no patterns) and they come first. NB
+                    -- "consumes" means the Lua dispatch stops there: this is a
+                    -- pre-hook and cannot suppress the native RPC body, which
+                    -- runs either way. Harmless because both carriers are sent
+                    -- fully transparent for 0.1s (see Role.notify /
+                    -- NetChannel.sendSignal), so even a drawing implementation
+                    -- draws nothing.
+                    if text:sub(1, #SIGNAL_PREFIX) == SIGNAL_PREFIX then
                         local kind = text:sub(#SIGNAL_PREFIX + 1)
                         local pong = kind:match("^pong|(.*)$")
                         if pong ~= nil then
@@ -381,10 +473,34 @@ function NetChannel.initClient(onSignal, onPong)
                         else
                             ExecuteInGameThread(function() pcall(onSignal, kind) end)
                         end
+                        return
+                    end
+                    if text:sub(1, #LOG_PREFIX) == LOG_PREFIX then
+                        -- Whose screen is this RPC for? On a LISTEN HOST this
+                        -- hook also fires for the host's own OUTGOING relay to a
+                        -- guest, and the host must not toast a guest's
+                        -- evolution - only the process whose own player is the
+                        -- addressee renders it. Read SYNCHRONOUSLY: a UObject
+                        -- wrapper from self:get() does not survive being stored
+                        -- across a deferral (it reads back nil), so the deferred
+                        -- body re-resolves the local player for itself.
+                        local forUs = false
+                        pcall(function()
+                            local pc = self:get()
+                            if pc and pc:IsValid() then
+                                forUs = (pc:IsLocalPlayerController() == true)
+                            end
+                        end)
+                        -- Lua dispatch ends here either way
+                        if forUs then
+                            local body = text:sub(#LOG_PREFIX + 1)
+                            ExecuteInGameThread(function() pcall(showRelayedToast, body) end)
+                        end
+                        return
                     end
                 end)
             end)
-        Log("Network channel active (client): phase signals hooked")
+        Log("Network channel active (client): phase signals + prompts hooked")
     end)
 end
 
