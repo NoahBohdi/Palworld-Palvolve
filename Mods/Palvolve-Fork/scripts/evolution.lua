@@ -4426,9 +4426,17 @@ function Evolution.describeEvolutionsForSpecies(rawId)
                 -- evolution-category pairs may carry stone="adaptation" (they
                 -- charge the target-element primed stone) yet must still read
                 -- "(Evolution)" on the Palpedia/status surfaces, not
-                -- "(X Adaptation)".
+                -- "(X Adaptation)". With primedNaming OFF the fork reverts to
+                -- the classic tag-by-stone (pre-economy): the tag then names
+                -- which stone the pair charges.
                 bucket = { variants = { entry }, kind = "evolution", element = nil }
-                if pair.category == "adaptation" then
+                local tagAsAdaptation
+                if Config.stoneNames.primedNaming == false then
+                    tagAsAdaptation = (pair.stone == "adaptation")
+                else
+                    tagAsAdaptation = (pair.category == "adaptation")
+                end
+                if tagAsAdaptation then
                     bucket.kind = "adaptation"
                     pcall(function()
                         bucket.element = Elements.adaptationElement(pair, worldCtx)

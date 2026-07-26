@@ -22,6 +22,30 @@
 -- _Tower ids must NEVER be targets (boss/spawn logic is attached to them).
 local Conditions = require("conditions")
 
+-- ============================== FORK FEATURES ==============================
+-- Everything this fork adds over DooDesch's Palvolve, and the switch that
+-- turns each one off. Every switch below is also settable from
+-- config_user.lua, so a stock-Palvolve-plus-nothing session is one user file
+-- away - no reinstall needed.
+--   auto-evolve (free evolutions fire on their own) ..... autoEvolve.enabled
+--   base workers auto-evolve ............................ autoEvolve.basePals
+--   transformation protection (no mid-evolve deaths) .... evolveProtection.enabled
+--   Primed Pals (wild pals evolve at low HP) ............ primedPals.enabled
+--   wild level limit / devolve-at-spawn ................. wildLevelLimit.enabled
+--   gender-faithful wild spawns ......................... wildLevelLimit.genderFaithful
+--   withdraw-to-cancel (recall aborts + refunds) ........ withdrawCancels
+--   status-page evolution list .......................... statusEvolutions.enabled
+--   Palpedia Evolutions tab ............................. palpediaEvolutions.enabled
+--   evolution prompts (toast + chat line) ............... evolveNotify.enabled
+--   primed-stone naming & labels ........................ stoneNames.primedNaming
+--   material costs on top of the stone .................. costs.enabled
+-- The egg filter exists upstream too; the fork only keeps it ON by default
+-- (eggFilter.enabled). Everything NOT listed - rollback, the radial info,
+-- the bench and its recipes, conditions, the layered grand finale
+-- (finale.style / digimon.elementColors), the catch-tech unlock
+-- (unlockCatchTech) - is upstream behavior with upstream's own switches.
+-- ===========================================================================
+
 local Config = {
     -- Dev mode: enables the diagnostic key bindings (probes.lua) and the
     -- [diag] sequence telemetry in the log.
@@ -29,7 +53,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.7.0",
+    modVersion = "1.7.1",
 
     -- Unlock the catch-gated technologies (saddle, Pal gear) of the target species when a
     -- pal evolves, the same way capturing one would. Needs the native companion in
@@ -282,12 +306,24 @@ local Config = {
         adaptationFallback = "Palvolve_AdaptionStone",
     },
     stoneNames = {
-        -- primed-stone economy (2026-07-25): the plain stone is the crafting
-        -- base; elemental stones are "primed" evolution stones (costs.lua
-        -- appends " (Element)" to the adaptation name, giving e.g.
-        -- "Primed Evolution Stone (Fire)")
+        -- primed-stone economy (2026-07-25), the fork's presentation preset:
+        -- the plain stone is the crafting base; elemental stones are "primed"
+        -- evolution stones (costs.lua appends " (Element)" to the adaptation
+        -- name, giving e.g. "Primed Evolution Stone (Fire)"), and the
+        -- Palpedia/status lists tag entries by what a pair IS (its category).
+        -- primedNaming = false reverts BOTH to the classic upstream
+        -- presentation: the names below are replaced by the classic pair and
+        -- the list tags follow the STONE a pair charges (pre-economy
+        -- behavior). Explicitly set evolution/adaptation strings in
+        -- config_user always win over either preset. NOTE: inventory and
+        -- bench item names come from the PalSchema data half and keep the
+        -- fork's names either way - this switch covers the mod's own prompts,
+        -- cost lines and list labels.
+        primedNaming = true,
         evolution = "Unprimed Evolution Stone",
-        adaptation = "Primed Evolution Stone"
+        adaptation = "Primed Evolution Stone",
+        classicEvolution = "Evolution Stone",
+        classicAdaptation = "Adaptation Stone",
     },
 
     -- Material costs on top of the stone. Materials derive from drop tables
@@ -1725,6 +1761,13 @@ function Config.baseFormOf(characterId)
     return (Config.baseFormsOf(characterId))[1]
 end
 
+-- Set by the stoneNames merge below and read by the preset resolution at the
+-- bottom of this file: an explicit user-set name string must survive a
+-- primedNaming = false preset flip PER KEY (renaming one stone must not pin
+-- the other to the primed default). Module scope - the resolution runs even
+-- when no user file exists.
+local userNamedStones = {}
+
 -- Optional user overlay: the configurator at palvolve.doodesch.de generates
 -- a config_user.lua. It replaces the pair map wholesale and merges a
 -- whitelist of globals. Preferred location (identical on every PC, works for
@@ -1798,6 +1841,17 @@ if user then
     end
     if user.unlockCatchTech ~= nil then
         Config.unlockCatchTech = user.unlockCatchTech == true
+    end
+    if type(user.stoneNames) == "table" then
+        if user.stoneNames.primedNaming ~= nil then
+            Config.stoneNames.primedNaming = user.stoneNames.primedNaming == true
+        end
+        for _, k in ipairs({ "evolution", "adaptation" }) do
+            if type(user.stoneNames[k]) == "string" and user.stoneNames[k] ~= "" then
+                Config.stoneNames[k] = user.stoneNames[k]
+                userNamedStones[k] = true
+            end
+        end
     end
     if type(user.statusEvolutions) == "table" then
         if user.statusEvolutions.enabled ~= nil then
@@ -1888,6 +1942,21 @@ if user then
         end
     end
     print(string.format("[Palvolve] user config loaded (%d pairs, %s)\n", #Config.map, tostring(userSource)))
+end
+
+-- Presentation preset resolution: runs AFTER the defaults and the user merge
+-- so a config_user primedNaming flip takes effect, and never overwrites a
+-- name string the user set explicitly (userNamedStones). costs.lua and the
+-- prompt surfaces only ever read stoneNames.evolution/adaptation, so the
+-- whole preset collapses to these two strings plus the kind-tag branch in
+-- evolution.lua.
+if Config.stoneNames.primedNaming == false then
+    if not userNamedStones.evolution then
+        Config.stoneNames.evolution = Config.stoneNames.classicEvolution
+    end
+    if not userNamedStones.adaptation then
+        Config.stoneNames.adaptation = Config.stoneNames.classicAdaptation
+    end
 end
 
 return Config

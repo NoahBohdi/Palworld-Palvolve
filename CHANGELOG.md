@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.1] - 2026-07-26 (community build, with the author's permission)
+
+### Added
+
+- Every fork feature is now switchable, and the top of `scripts/config.lua` carries the full index: each thing this build adds over stock Palvolve, next to the switch that turns it off - all of them settable from your `config_user.lua`, so a stock-Palvolve-plus-nothing session is one user file away. Most features always had their switch; the one hold-out was the primed-stone presentation, which now has `stoneNames.primedNaming`. Set it `false` and the mod's prompts and cost lines speak the classic names again ("Evolution Stone", "Adaptation Stone (Fire)") while the Palpedia and status lists go back to tagging entries by the stone a pair charges instead of by what the pair is. Your own explicitly-set stone name strings always win over either preset. One honest limit: the item names you see in the inventory and on the bench come from the mod's data half, which loads before any Lua config runs - those keep the fork's names either way.
+
 ## [Unreleased]
 
 ## [1.7.0] - 2026-07-26 (community build, with the author's permission)
