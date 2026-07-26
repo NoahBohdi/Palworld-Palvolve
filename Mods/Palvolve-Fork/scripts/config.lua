@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.4.9",
+    modVersion = "1.5.0",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -207,8 +207,9 @@ local Config = {
     stoneCount = 1,
     stoneItemIds = {
         evolution = "Palvolve_EvolutionStone",
-        -- per-element adaptation stones (crafted from Evolution Stone +
-        -- MeteorDrop + the matching element essence)
+        -- per-element PRIMED evolution stones (crafted from an Unprimed
+        -- Evolution Stone + the matching element essence; the unprimed stone
+        -- itself is crystal + MeteorDrop + PalFluid)
         adaptation = {
             Normal      = "Palvolve_AdaptationStone_Normal",
             Fire        = "Palvolve_AdaptationStone_Fire",
@@ -225,8 +226,12 @@ local Config = {
         adaptationFallback = "Palvolve_AdaptionStone",
     },
     stoneNames = {
-        evolution = "Evolution Stone",
-        adaptation = "Adaptation Stone"
+        -- primed-stone economy (2026-07-25): the plain stone is the crafting
+        -- base; elemental stones are "primed" evolution stones (costs.lua
+        -- appends " (Element)" to the adaptation name, giving e.g.
+        -- "Primed Evolution Stone (Fire)")
+        evolution = "Unprimed Evolution Stone",
+        adaptation = "Primed Evolution Stone"
     },
 
     -- Material costs on top of the stone. Materials derive from drop tables
@@ -260,11 +265,20 @@ local Config = {
     -- parents gate while includeAdaptations is true (funchain links never do).
     -- Alphas (BOSS_) are left alone by default. Authority-side (host/server);
     -- wild pals only (owned pals are never touched).
+    --
+    -- genderFaithful applies the same idea to gender: gender persists through
+    -- evolution, so a species every one of whose ancestry paths demands one
+    -- gender (e.g. Vanwyrm, reachable only via an isFemale pair) can only
+    -- legitimately exist as that gender - a wild male one is as illegitimate as
+    -- an under-levelled one. Those spawns have their rolled gender corrected
+    -- before the actor exists. Species with any un-gendered or disagreeing
+    -- ancestry path (both a male and a female route) keep their random roll.
     wildLevelLimit = {
         enabled = true,
         mode = "devolve",          -- "devolve" | "levelFloor"
         includeAdaptations = true,
         exemptAlphas = true,
+        genderFaithful = true,     -- gender-correct fully gender-gated species
     },
 
     -- Map schema version; 4 = per-pair conditions
@@ -1788,6 +1802,9 @@ if user then
         end
         if user.wildLevelLimit.exemptAlphas ~= nil then
             Config.wildLevelLimit.exemptAlphas = user.wildLevelLimit.exemptAlphas == true
+        end
+        if user.wildLevelLimit.genderFaithful ~= nil then
+            Config.wildLevelLimit.genderFaithful = user.wildLevelLimit.genderFaithful == true
         end
         if user.wildLevelLimit.mode ~= nil then
             -- validate to the two allowed strings; anything else -> "devolve"

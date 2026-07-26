@@ -11,6 +11,15 @@
 --   mode "levelFloor"        - leave the species and instead raise the level to
 --     that species' floor.
 --
+-- Gender-faithful wild spawns (genderFaithful, on by default) ride the same
+-- choke point from the POST side: gender persists through evolution in this
+-- mod, so a species whose ENTIRE ancestry demands one gender can only
+-- legitimately exist as that gender - a wild male Vanwyrm is exactly as
+-- illegitimate as an under-levelled one. The post-hook reads the species AFTER
+-- the pre-hook's possible devolve rewrite (so the constraint always lands on
+-- the FINAL species) and corrects Gender in the save parameter, still before
+-- any actor exists.
+--
 -- Two variants of the build carry the same first five params, so one handler
 -- serves both:
 --   GetInitializedCharacterSaveParemter                    (misspelled in game)
@@ -42,16 +51,37 @@ end
 -- rare late-load retry before failing closed.
 local HOOK_RETRY_BUDGET = 12 -- ~1 minute at the 5s cadence below
 
+-- EPalGenderType, quoted from
+-- PalworldModdingKit\Source\Pal\Public\EPalGenderType.h:
+--     enum class EPalGenderType : uint8 {
+--         None,
+--         Male,
+--         Female,
+--     };
+-- i.e. None = 0, Male = 1, Female = 2 - the same pair conditions.lua compares
+-- GetGenderType() against for isMale/isFemale.
+local GENDER_MALE, GENDER_FEMALE = 1, 2
+
 -- ---- module state (declared ABOVE every closure that captures it) ----------
 local enabled = false      -- armed flag; latched false on init/registration failure (fail closed)
 local mode = "devolve"     -- "devolve" | "levelFloor"
 local exemptAlphas = true  -- BOSS_ (Alpha) spawns skipped when true
-local parents = {}         -- parents[to] = { { from = id, minLevel = n }, ... } (evolution [+ adaptation])
+local parents = {}         -- parents[to] = { { from, minLevel, gender = g|nil, conflict }, ... }
 local floors = {}          -- floors[X] = minimum level to legitimately BE X (absent = root / un-gated = 0)
 local bestParent = {}      -- bestParent[X] = the `from` on X's cheapest ancestry path (settle-order: acyclic)
 local cycleSeen = false    -- some species' every ancestry path was cyclic (left un-gated)
 local fires = 0            -- devMode telemetry: hook fires this window
 local rewrites = 0         -- devMode telemetry: rewrites this window
+local genderFaithful = true -- own flag for the gender fix (still under `enabled`)
+local requiredGender = {}   -- requiredGender[X] = GENDER_MALE|GENDER_FEMALE (absent = unconstrained)
+local genderCount = 0       -- constrained species in the map (0 = the fix is inert)
+local genderConflict = false -- some pair demands BOTH isMale and isFemale (constrains nothing)
+local genderDiverged = false -- the mask pass hit its insurance bound (constraints discarded)
+local genderBroken = false  -- struct access threw / the write did not stick: off for the session
+local genderProven = false  -- the FIRST write's read-back has been reported (once, any mode)
+local genderRvWarned = false -- the trailing return value could not be read (reported once)
+local genderFixes = 0       -- devMode telemetry: gender corrections ATTEMPTED this window
+local genderVerified = 0    -- devMode telemetry: of those, the ones the read-back confirmed
 
 -- Alpha handling, mirroring evolution.lua's baseCharacterId: the pair map uses
 -- base ids while alpha spawns carry a BOSS_ prefix. Returns (baseId, isAlpha).
@@ -96,15 +126,41 @@ end
 -- during config.lua load, before init), so this sees the final pairs.
 local function buildMap(includeAdaptations)
     parents, floors, bestParent, cycleSeen = {}, {}, {}, false
+    requiredGender, genderCount, genderConflict, genderDiverged = {}, 0, false, false
     for _, pair in ipairs(Config.map) do
         if pair.enabled ~= false then
             local cat = pair.category
             -- evolution parents always; adaptation parents when included;
             -- funchain NEVER (matches the egg filter's ancestry semantics)
             if cat == "evolution" or (includeAdaptations and cat == "adaptation") then
+                -- the pair's OWN gender demand, read from the same condition ids
+                -- conditions.lua evaluates at evolve time. Because the parents
+                -- list is already category-filtered, an adaptation pair's gender
+                -- condition counts exactly when adaptations are included. A pair
+                -- demanding BOTH is unsatisfiable - it is flagged per-edge so the
+                -- mask pass can treat it as vacuous (no individual ever arrives
+                -- through it, so it delivers nothing at all, not even its
+                -- parent's gender) and reported once at init.
+                local pg, pConflict = nil, false
+                local conds = pair.conditions
+                if conds then
+                    local wantsMale, wantsFemale = false, false
+                    for _, c in ipairs(conds) do
+                        if c == "isMale" then wantsMale = true
+                        elseif c == "isFemale" then wantsFemale = true end
+                    end
+                    if wantsMale and wantsFemale then
+                        genderConflict = true
+                        pConflict = true
+                    elseif wantsMale then pg = GENDER_MALE
+                    elseif wantsFemale then pg = GENDER_FEMALE end
+                end
                 local list = parents[pair.to]
                 if not list then list = {}; parents[pair.to] = list end
-                table.insert(list, { from = pair.from, minLevel = pair.minLevel })
+                -- the edge stays in `parents` regardless: the devolve floors are
+                -- shipped semantics and this changes nothing about them
+                table.insert(list, { from = pair.from, minLevel = pair.minLevel,
+                    gender = pg, conflict = pConflict })
             end
         end
     end
@@ -117,6 +173,7 @@ local function buildMap(includeAdaptations)
     -- every path is cyclic never settle: they keep floor 0 and are simply
     -- never rewritten (a broken map fails open).
     local settled = {}
+    local settleOrder = {} -- settled species in settle order (the gender pass reuses it)
     local unsettledCount = 0
     for _ in pairs(parents) do unsettledCount = unsettledCount + 1 end
     while unsettledCount > 0 do
@@ -138,11 +195,105 @@ local function buildMap(includeAdaptations)
         end
         if pickId == nil then break end -- the rest are all-cyclic
         settled[pickId] = true
+        table.insert(settleOrder, pickId)
         floors[pickId] = pickFloor
         bestParent[pickId] = pickFrom
         unsettledCount = unsettledCount - 1
     end
     if unsettledCount > 0 then cycleSeen = true end
+
+    -- ---- requiredGender: species the map can only legitimately produce as one
+    -- gender. A pair's gender condition constrains the individual evolving
+    -- through THAT hop, and gender persists across hops, so each in-edge of X
+    -- delivers either the edge's own demanded gender or - lacking one - whatever
+    -- its parent already is. X is constrained only when every in-edge delivers
+    -- the SAME single gender; roots are unconstrained, and one unconstrained
+    -- in-edge is enough to leave X unconstrained too.
+    --
+    -- The state is the 4-point lattice 0 (nothing yet) < MASK_MALE / MASK_FEMALE
+    -- < MASK_EITHER (unconstrained), and every join only moves UP it. Settle
+    -- order reaches a child right after its CHEAPEST parent, but a costlier
+    -- in-edge's parent can settle later, so a single pass would read that parent
+    -- as still-unknown - hence the pass repeats until nothing moves. Starting
+    -- every species at 0 is what stops a cycle among settled species from
+    -- bootstrapping a constraint out of itself.
+    local MASK_MALE, MASK_FEMALE, MASK_EITHER = 1, 2, 3
+    local mask = {}
+    -- species whose EVERY in-edge is unsatisfiable: unconstrained themselves
+    -- (their fixpoint mask stays 0), but their OWN out-edges must impose
+    -- EITHER on children - wild spawns of both genders are legitimate for
+    -- them, so a child must not end up single-gendered on the strength of its
+    -- other edges alone (the over-constrain direction this feature forbids)
+    local allVacuous = {}
+    for id, plist in pairs(parents) do
+        local vac = true
+        for _, p in ipairs(plist) do
+            if not p.conflict then vac = false; break end
+        end
+        if vac then allVacuous[id] = true end
+    end
+    local function join(a, b)
+        if a == 0 then return b end
+        if b == 0 then return a end
+        if a == b then return a end
+        return MASK_EITHER
+    end
+    local function maskOf(id)
+        -- a root, or an all-cyclic species that never settled: imposes nothing
+        if not (parents[id] and settled[id]) then return MASK_EITHER end
+        -- all-vacuous species contribute EITHER, never their raw 0 (which
+        -- mid-iteration is reserved for "not yet computed")
+        if allVacuous[id] then return MASK_EITHER end
+        return mask[id] or 0
+    end
+    local moved, rounds = true, 0
+    while moved do
+        moved = false
+        rounds = rounds + 1
+        if rounds > 64 then genderDiverged = true; break end -- insurance only (masks grow)
+        for _, id in ipairs(settleOrder) do
+            local m = 0
+            for _, p in ipairs(parents[id]) do
+                -- an unsatisfiable pair is vacuous: skipped entirely, so it
+                -- cannot smuggle its parent's gender in as if it were an
+                -- ordinary un-gendered edge
+                if not p.conflict then
+                    if p.gender == GENDER_MALE then
+                        m = join(m, MASK_MALE)
+                    elseif p.gender == GENDER_FEMALE then
+                        m = join(m, MASK_FEMALE)
+                    else
+                        m = join(m, maskOf(p.from))
+                    end
+                    if m == MASK_EITHER then break end -- top of the lattice, cannot narrow again
+                end
+            end
+            if m ~= (mask[id] or 0) then mask[id] = m; moved = true end
+        end
+    end
+    if genderDiverged then
+        -- Masks were still climbing when the bound tripped. Because the
+        -- iteration starts at the BOTTOM, an intermediate mask claims FEWER
+        -- possible genders than reality - publishing it would OVER-constrain,
+        -- forcing a gender on a species that is legitimately either. That is the
+        -- one failure direction this feature must never have, so a non-converged
+        -- pass yields nothing at all and the fix goes inert (fail open, exactly
+        -- like the cyclic-map path).
+        requiredGender, genderCount = {}, 0
+    else
+        for _, id in ipairs(settleOrder) do
+            local m = mask[id]
+            -- mask 0 = every in-edge was vacuous: nothing can legitimately reach
+            -- this species, so nothing is forced on it either
+            if m == MASK_MALE then
+                requiredGender[id] = GENDER_MALE
+                genderCount = genderCount + 1
+            elseif m == MASK_FEMALE then
+                requiredGender[id] = GENDER_FEMALE
+                genderCount = genderCount + 1
+            end
+        end
+    end
 end
 
 -- Shared handler for both rewrite variants (same first five params). Cheap
@@ -216,6 +367,136 @@ local function preRewrite(self, WorldContextObject, CharacterID, UniqueNPCID, Le
     pcall(handleSpawn, CharacterID, Level, OwnerPlayerUId)
 end
 
+-- Gender enforcement, shared by both rewrite variants. Runs POST so the species
+-- it reads is the one the pre-hook may have devolved to - the constraint has to
+-- land on the FINAL species. Same early-out discipline as handleSpawn: a spawn
+-- of an unconstrained species costs one id read, one substring and one table
+-- lookup before returning.
+local function handleGenderFix(CharacterID, OwnerPlayerUId, outParameter, ReturnValue)
+    -- authority gate, identical to preRewrite's
+    if not (Role.isDedicated() or ServerCheck.getStatus() == "local") then return end
+    local rawId = CharacterID:get():ToString()
+    if type(rawId) ~= "string" or rawId == "" then return end
+    local base, isAlpha = baseId(rawId)
+    if isAlpha and exemptAlphas then return end
+    -- THE hot-path filter: the map forces no gender on this species -> done
+    local want = requiredGender[base]
+    if not want then return end
+    -- rare from here on; inner-shielded so nothing escapes into the native
+    -- caller even past the callback's own pcall (double shield)
+    --
+    -- A build the native reported as failed has nothing worth correcting. This
+    -- gets its OWN guard and fails OPEN: only a value actually READ as false
+    -- skips. If this build hands the trailing param over in a form that cannot
+    -- be read, treating that as "failed" would silently swallow every
+    -- correction for the whole session while the banner still advertised the
+    -- feature - so an unreadable return value is treated exactly like an absent
+    -- one, and says so in the log once.
+    if ReturnValue ~= nil then
+        local built = nil
+        local okRv = true
+        if type(ReturnValue) == "boolean" then
+            built = ReturnValue
+        else
+            okRv = pcall(function() built = ReturnValue:get() end)
+        end
+        if not okRv then
+            if not genderRvWarned then
+                genderRvWarned = true
+                Log("[wildfilter] gender post: return value uninterpretable - "
+                    .. "treating builds as successful")
+            end
+        elseif built == false then
+            return
+        end
+    end
+    -- wildness: any non-zero guid component means an owned pal -> skip (same
+    -- test as handleSpawn's). Its own guard: a throw here stays a soft skip.
+    local isWild = false
+    pcall(function()
+        local g = OwnerPlayerUId:get()
+        if not g then return end
+        if g.A ~= 0 or g.B ~= 0 or g.C ~= 0 or g.D ~= 0 then return end
+        isWild = true
+    end)
+    if not isWild then return end
+    -- The struct work. Writing a field of an out-REFERENCE struct param from a
+    -- post-hook is the one API nothing else in this mod leans on, so the write
+    -- is read back and BOTH outcomes are logged: a play-test then proves or
+    -- refutes it outright. (The read-back proves the property write reached the
+    -- struct UE4SS handed us; only the pal that walks out of the spawner proves
+    -- that struct was the native's own.)
+    local wantName = (want == GENDER_FEMALE) and "Female" or "Male"
+    local okStruct = pcall(function()
+        local sp = outParameter:get()
+        if not sp then return end
+        if sp.Gender == want then return end -- rolled correctly on its own
+        sp.Gender = want
+        local after = sp.Gender
+        local stuck = (after == want)
+        genderFixes = genderFixes + 1
+        if stuck then genderVerified = genderVerified + 1 end
+        -- the FIRST one is logged whatever the mode: devMode ships off, and a
+        -- play-test that cannot see this line proves nothing either way
+        if Config.devMode or not genderProven then
+            genderProven = true
+            Log(string.format("[wildfilter] gender-fixed %s -> %s (%s)", rawId, wantName,
+                stuck and "verified" or "WRITE DID NOT STICK"))
+        end
+        if not stuck then
+            -- decisive structural evidence that the struct handed to us is not
+            -- the one the native keeps: stop retrying a dead write all session
+            -- (same fail-closed-on-structural-failure stance as below)
+            genderBroken = true
+            Log("wild level limit: gender write did not stick - "
+                .. "gender-faithful spawns disabled for this session")
+        end
+    end)
+    if not okStruct then
+        -- structural surprise (field renamed/inaccessible): soft-disable rather
+        -- than throw at every spawn for the rest of the session
+        genderBroken = true
+        Log("wild level limit: save-parameter Gender unavailable - "
+            .. "gender-faithful spawns disabled for this session")
+    end
+end
+
+-- Registered post callback factory (one instance per rewrite variant). UE4SS
+-- hands a post callback the same params as the pre one, and appends the
+-- native's return value as one EXTRA trailing param. The repo's other
+-- post-hooks on value-returning natives - palpedia.lua on
+-- PalUIPaldex:GetFilteredDisplayInfoArray (array), statuspage.lua on
+-- PalHUDService:ShowCommonUI (FGuid), and this module's own devMode
+-- _ParamSetup diagnostic (bool) - all ignore their trailing params entirely,
+-- so none is EVIDENCE of the arity either way (the remaining post-hooks -
+-- netchannel's SetSelectOtomoID_ToServer, statuspage's other three,
+-- eggfilter's OnFinishWorkInServer pair, palpedia's CreateDisplayInfo,
+-- radialmenu's four - are all on void natives). That is exactly why the
+-- arity is measured here rather than assumed: guessing wrong would read
+-- RarePalAble (a bool, false for nearly every wild spawn) as a failed build and
+-- skip every correction. The declared trailing param counts after outParameter
+-- come from PalUtility.h:
+--   GetInitializedCharacterSaveParemter
+--       ... outParameter, DisableRandomPassiveSkill, RarePalAble            -> 2
+--   GetInitializedCharacterSaveParemter_PassiveSkillList
+--       ... outParameter, DisableRandomPassiveSkill, PassiveSkillList,
+--           RarePalAble                                                     -> 3
+-- so anything beyond that count is the return value; absent it, ReturnValue
+-- stays nil and the build is treated as successful (fail open).
+local function makeGenderPost(tailCount)
+    return function(self, WorldContextObject, CharacterID, UniqueNPCID, Level, OwnerPlayerUId,
+                    outParameter, ...)
+        -- pure upvalue reads, cheapest possible gate on a hook that fires for
+        -- every single spawn
+        if not (enabled and genderFaithful) then return end
+        if genderBroken or genderCount == 0 then return end
+        local n = select("#", ...)
+        local rv = nil
+        if n > tailCount then rv = select(n, ...) end
+        pcall(handleGenderFix, CharacterID, OwnerPlayerUId, outParameter, rv)
+    end
+end
+
 -- devMode-only log post-hook on _ParamSetup: learn its fire pattern in the
 -- field without ever rewriting it. Level is the 4th param here too.
 local function logParamSetup(self, WorldContextObject, CharacterID, UniqueNPCID, Level)
@@ -233,6 +514,7 @@ function WildFilter.init()
 
     mode = (cfg.mode == "levelFloor") and "levelFloor" or "devolve"
     exemptAlphas = cfg.exemptAlphas ~= false
+    genderFaithful = cfg.genderFaithful ~= false
     local includeAdaptations = cfg.includeAdaptations ~= false
 
     buildMap(includeAdaptations)
@@ -242,18 +524,30 @@ function WildFilter.init()
         Log("wild level limit: cycle in the evolution/adaptation map - "
             .. "affected species left un-gated (never rewritten)")
     end
+    if genderFaithful and genderConflict then
+        -- same reasoning: an unsatisfiable pair is a config-shape problem
+        Log("wild level limit: a pair demands both isMale and isFemale - "
+            .. "that pair contributes no gender constraint")
+    end
+    if genderFaithful and genderDiverged then
+        Log("wild level limit: gender pass did not converge - "
+            .. "gender-faithful spawns disabled")
+    end
 
     enabled = true -- armed before registration; no hook can fire until hooked
 
     -- hook the pre-actor character-DB build family. natives take a (pre, post)
-    -- pair: pre does the work, post is a no-op.
+    -- pair: pre rewrites the species/level, post corrects the rolled gender of
+    -- whatever species the pre left behind. Still ONE registration per path.
     local NOOP = function() end
     -- the two load-bearing rewrite hooks only; the devMode _ParamSetup
     -- diagnostic is registered best-effort below and never participates in the
     -- retry budget or the fail-closed latch
     local hooks = {
-        { "/Script/Pal.PalUtility:GetInitializedCharacterSaveParemter", preRewrite, NOOP },
-        { "/Script/Pal.PalUtility:GetInitializedCharacterSaveParemter_PassiveSkillList", preRewrite, NOOP },
+        { "/Script/Pal.PalUtility:GetInitializedCharacterSaveParemter",
+          preRewrite, makeGenderPost(2) },
+        { "/Script/Pal.PalUtility:GetInitializedCharacterSaveParemter_PassiveSkillList",
+          preRewrite, makeGenderPost(3) },
     }
 
     -- register each target, pcall-guarded. Mirrors eggfilter.lua's retry
@@ -306,15 +600,22 @@ function WildFilter.init()
         LoopAsync(60000, function()
             if not enabled then return true end -- ended by the fail-closed latch
             if fires > 0 then
-                Log(string.format("[wildfilter] 60s: %g fires, %g rewrites", fires, rewrites))
-                fires, rewrites = 0, 0
+                Log(string.format("[wildfilter] 60s: %g fires, %g rewrites, "
+                    .. "%g gender fixes (%g verified)",
+                    fires, rewrites, genderFixes, genderVerified))
+                fires, rewrites, genderFixes, genderVerified = 0, 0, 0, 0
             end
             return false
         end)
     end
 
-    Log(string.format("wild level limit armed (%s, adaptations %s)",
-        mode, includeAdaptations and "included" or "excluded"))
+    local flags = { mode, includeAdaptations and "adaptations included" or "adaptations excluded" }
+    if genderFaithful then
+        -- the count is what tells the user whether their map actually gates any
+        -- species by gender (0 = the fix is armed but has nothing to do)
+        table.insert(flags, string.format("gender-faithful: %g species", genderCount))
+    end
+    Log(string.format("wild level limit armed (%s)", table.concat(flags, ", ")))
 end
 
 return WildFilter

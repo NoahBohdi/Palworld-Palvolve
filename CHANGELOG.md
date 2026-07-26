@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-07-26 (community build, with the author's permission)
+
+### Added
+
+- Gender-faithful wild spawns (`wildLevelLimit.genderFaithful`, on by default): when every ancestry path to a species demands one gender - and gender persists through evolution here - a wild spawn of that species now rolls in AS that gender, corrected before the Pal ever exists. With a gender-split tree (say Kelpsea Ignis: females become Vanwyrm, males become Moldron), every wild Vanwyrm is female and every wild Moldron male, while species both genders can reach stay mixed. The banner shows how many species your map constrains; a map whose links loop or contradict simply leaves those species unconstrained rather than guessing. The very first correction of a session writes one log line stating whether the engine accepted the write - if your build refuses it, the feature announces itself off instead of pretending.
+
+### Changed
+
+- The stone economy speaks its new role: the plain stone is now the **Unprimed Evolution Stone** (inert on its own - prime it at the Pal Alchemy Workbench with an elemental essence, which was always the recipe), and the elemental stones are **Primed Evolution Stones** - "Primed Evolution Stone (Fire)" and kin - in the bench, the inventory, and every cost prompt. Pair this with a user config that prices evolutions as `stone = "adaptation"` and evolutions charge the primed stone matching their target's element while adaptations run stoneless on conditions alone.
+- The Palpedia and status-page evolution lists now label entries by what they ARE (Evolution vs Adaptation), not by which stone they charge - so a costed evolution paying a primed stone no longer masquerades as an "(Adaptation)".
+
 ## [1.4.9] - 2026-07-25 (community build, with the author's permission)
 
 ### Fixed

@@ -12,6 +12,7 @@
 
 local Config = require("config")
 local Elements = require("elements")
+local I18n = require("i18n")
 
 local Costs = {}
 
@@ -222,7 +223,11 @@ function Costs.resolve(pair, level, worldCtx)
             end
             table.insert(list, {
                 id = stoneId, count = Config.stoneCount,
-                label = element and string.format("%s (%s)", Config.stoneNames.adaptation, element)
+                -- display the element the way the ITEM is named ("Grass" not
+                -- "Leaf", "Electric" not "Electricity"), falling back to the
+                -- raw internal name if i18n has no entry
+                label = element and string.format("%s (%s)", Config.stoneNames.adaptation,
+                        (I18n.element(element) or element))
                     or Config.stoneNames.adaptation,
             })
         else

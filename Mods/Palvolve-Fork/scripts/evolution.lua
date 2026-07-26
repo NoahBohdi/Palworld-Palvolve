@@ -3351,9 +3351,10 @@ end
 -- pair's own minimum level and alpha-form notes do not apply (Paldex
 -- entries are base species). Returns structured entries, one per target:
 -- { name, reqs, kind, element } where kind is "adaptation" (same-species
--- element variant, Adaptation Stone family - the pair's `stone` field is
--- the classifier, exactly as Costs.resolve prices it) or "evolution", and
--- element names the adaptation's element when one resolves.
+-- element variant) or "evolution", classified by the pair's CATEGORY - not
+-- by its stone: under the primed-stone economy an evolution pair may charge
+-- an elemental (primed) stone while remaining an evolution on every display
+-- surface. element names the adaptation's element when one resolves.
 -- A species with no configured pairs returns {} (a legitimate blank);
 -- nil means the lookup itself FAILED - the caller may retry, never cache
 -- an error-shaped nil as "has no evolutions".
@@ -3384,10 +3385,15 @@ function Evolution.describeEvolutionsForSpecies(rawId)
             if bucket then
                 table.insert(bucket.variants, entry)
             else
-                -- either/or variants of one target share the stone kind, so
-                -- the first pair classifies the whole bucket
+                -- either/or variants of one target share the kind, so the
+                -- first pair classifies the whole bucket. Kind comes from the
+                -- pair CATEGORY, not the stone: under the primed-stone economy
+                -- evolution-category pairs may carry stone="adaptation" (they
+                -- charge the target-element primed stone) yet must still read
+                -- "(Evolution)" on the Palpedia/status surfaces, not
+                -- "(X Adaptation)".
                 bucket = { variants = { entry }, kind = "evolution", element = nil }
-                if pair.stone == "adaptation" then
+                if pair.category == "adaptation" then
                     bucket.kind = "adaptation"
                     pcall(function()
                         bucket.element = Elements.adaptationElement(pair, worldCtx)
