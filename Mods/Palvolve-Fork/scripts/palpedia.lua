@@ -122,13 +122,69 @@ local function makeLabel(owner, text)
     return widget
 end
 
--- place (or re-place) an overlay label at viewport position x,y
-local function placeOverlay(w, x, y)
+-- place (or re-place) an overlay label at viewport position x,y. An optional
+-- scale shrinks the label around its TOP-LEFT (the anchor we position by -
+-- the default centre pivot would shift a scaled label off its x/y); scaling
+-- is cosmetic, so its own failure is swallowed rather than failing the place.
+local function placeOverlay(w, x, y, scale)
     return pcall(function()
         if not w:IsInViewport() then w:AddToViewport(120) end
         w:SetPositionInViewport({ X = x, Y = y }, true)
+        if scale and scale > 0 and scale ~= 1 then
+            pcall(function()
+                w:SetRenderTransformPivot({ X = 0, Y = 0 })
+                w:SetRenderScale({ X = scale, Y = scale })
+            end)
+        end
         w:SetVisibility(4) -- SelfHitTestInvisible: never eats clicks
     end)
+end
+
+-- soft-wrap requirement lines that would overflow the panel: split at the
+-- separators the lines are actually joined with - ", " (the reqs/costs
+-- top-level joiner) and " + " (the conditions joiner) - never mid-word.
+-- A break re-emits the separator that preceded it ("," / " +") so the reader
+-- knows the line continues; continuation lines indent past the reqs indent.
+-- Lines without separators (names, header) pass through however long.
+local function wrapPanelLines(lines, wrapChars)
+    if not wrapChars or wrapChars <= 0 then return lines end
+    local out = {}
+    for _, line in ipairs(lines) do
+        if #line <= wrapChars
+            or not (line:find(" + ", 1, true) or line:find(", ", 1, true)) then
+            out[#out + 1] = line
+        else
+            local indent = line:match("^(%s*)") .. "      "
+            -- tokenize, remembering the separator FOLLOWING each piece
+            local pieces = {}
+            local rest = line
+            while true do
+                local pC = rest:find(", ", 1, true)
+                local pP = rest:find(" + ", 1, true)
+                local pos, sep
+                if pC and (not pP or pC < pP) then pos, sep = pC, ", "
+                elseif pP then pos, sep = pP, " + "
+                else break end
+                pieces[#pieces + 1] = { text = rest:sub(1, pos - 1), sep = sep }
+                rest = rest:sub(pos + #sep)
+            end
+            pieces[#pieces + 1] = { text = rest, sep = "" }
+            local cur = pieces[1].text
+            local prevSep = pieces[1].sep
+            for i = 2, #pieces do
+                local p = pieces[i]
+                if #cur + #prevSep + #p.text <= wrapChars then
+                    cur = cur .. prevSep .. p.text
+                else
+                    out[#out + 1] = cur .. (prevSep == ", " and "," or " +")
+                    cur = indent .. p.text
+                end
+                prevSep = p.sep
+            end
+            out[#out + 1] = cur
+        end
+    end
+    return out
 end
 
 local function hidePanelLabels()
@@ -386,7 +442,12 @@ local function render(page, id)
     local maxLines = math.floor(tonumber(c.maxLines) or 19)
     local x = tonumber(c.x) or 700
     local y = tonumber(c.y) or 280
-    local lineH = tonumber(c.lineHeight) or 30
+    local scale = tonumber(c.textScale) or 1
+    if scale <= 0 then scale = 1 end
+    lines = wrapPanelLines(lines, math.floor(tonumber(c.wrapChars) or 0))
+    -- spacing follows the visual size: lineHeight is authored for unscaled
+    -- text, so scaled labels sit proportionally tighter
+    local lineH = (tonumber(c.lineHeight) or 30) * scale
     local shown = math.min(#lines, maxLines)
     if #lines > maxLines and shown >= 1 then
         lines[shown] = "..." -- visibly truncated, never silently
@@ -429,7 +490,7 @@ local function render(page, id)
             -- confirmed application only: a failed set is a transient soft
             -- skip (no lastShownId commit), never a stale line
             if not setLabelText(w, lines[i]) then return false end
-            if not placeOverlay(w, x, y + (i - 1) * lineH) then
+            if not placeOverlay(w, x, y + (i - 1) * lineH, scale) then
                 disabled = true
                 hidePanelLabels()
                 hideTab()

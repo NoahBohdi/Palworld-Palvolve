@@ -317,6 +317,7 @@ function StatusPage.init(evolutionApi)
             function(self, WBPType, Parameter)
                 pcall(function()
                     if WBPType:get() ~= MONSTER_DETAIL then return end
+                    if Config.devMode then Log("[status] ShowCommonUI fired (MonsterDetail)") end
                     local dispatch = Parameter:get()
                     if not (dispatch and dispatch:IsValid()) then return end
                     schedule(dispatch.IndividualHandle)
@@ -330,6 +331,7 @@ function StatusPage.init(evolutionApi)
             function() end,
             function(self, Index)
                 pcall(function()
+                    if Config.devMode then Log("[status] ChangeIndex fired") end
                     local model = self:get()
                     if not (model and model:IsValid()) then return end
                     schedule(model:GetDisplayPalHandle(Index:get()))
@@ -342,6 +344,7 @@ function StatusPage.init(evolutionApi)
             function() end,
             function(self, Index)
                 pcall(function()
+                    if Config.devMode then Log("[status] OnClickedPalIcon fired") end
                     local model = self:get()
                     if not (model and model:IsValid()) then return end
                     schedule(model:GetDisplayPalHandle(Index:get()))
@@ -354,6 +357,7 @@ function StatusPage.init(evolutionApi)
             function() end,
             function(self, Handles)
                 pcall(function()
+                    if Config.devMode then Log("[status] Initialize fired") end
                     local model = self:get()
                     if not (model and model:IsValid()) then return end
                     schedule(model:GetDisplayPalHandle(model:GetNowSelectedIndex()))

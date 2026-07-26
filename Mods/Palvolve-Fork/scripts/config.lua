@@ -29,7 +29,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.5.0",
+    modVersion = "1.5.1",
 
     -- Server check: a connected client asks the host whether Palvolve runs
     -- server-side and which version. Without a host-side answer, evolution and
@@ -180,8 +180,12 @@ local Config = {
         tabY = 118,
         x = 700,         -- panel top-left (the free area under the model)
         y = 280,
-        lineHeight = 30, -- vertical spacing per line
+        lineHeight = 30, -- vertical spacing per line (scaled by textScale)
         maxLines = 19,   -- header + up to 6 targets (spacer + name + reqs)
+        textScale = 0.8, -- render scale of the panel labels (1 = game default;
+                         -- the tab label is never scaled)
+        wrapChars = 56,  -- soft-wrap requirement lines longer than this at
+                         -- their " + " separators (0 = never wrap)
     },
 
     -- Withdrawing (recalling) your pal during the dissolve cancels the
@@ -1751,7 +1755,8 @@ if user then
         if user.palpediaEvolutions.enabled ~= nil then
             Config.palpediaEvolutions.enabled = user.palpediaEvolutions.enabled == true
         end
-        for _, k in ipairs({ "toggleKey", "tabX", "tabY", "x", "y", "lineHeight", "maxLines" }) do
+        for _, k in ipairs({ "toggleKey", "tabX", "tabY", "x", "y", "lineHeight", "maxLines",
+                             "textScale", "wrapChars" }) do
             if user.palpediaEvolutions[k] ~= nil then
                 Config.palpediaEvolutions[k] = user.palpediaEvolutions[k]
             end

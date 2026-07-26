@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-07-26 (community build, with the author's permission)
+
+### Changed
+
+- The Palpedia Evolutions panel fits the page: labels render at a configurable scale (`palpediaEvolutions.textScale`, default 0.8 - the tab label stays full-size), line spacing follows the scale, and long requirement lines soft-wrap at their natural separators into indented continuation lines (`wrapChars`, default 56; 0 turns wrapping off) instead of running across the screen into the game's own panels.
+- The status-page evolution surface now narrates every trigger in `devMode` - groundwork for diagnosing why the Party tab stays blank on current builds.
+
 ## [1.5.0] - 2026-07-26 (community build, with the author's permission)
 
 ### Added
