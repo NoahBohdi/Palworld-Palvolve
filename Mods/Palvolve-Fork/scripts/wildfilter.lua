@@ -20,14 +20,20 @@
 -- the FINAL species) and corrects Gender in the save parameter, still before
 -- any actor exists.
 --
--- Two variants of the build carry the same first five params, so one handler
--- serves both:
+-- Three variants of the build carry the same first six params, so one handler
+-- family serves all of them:
 --   GetInitializedCharacterSaveParemter                    (misspelled in game)
 --   GetInitializedCharacterSaveParemter_PassiveSkillList
+--   GetInitializedCharacterSaveParemter_NPCOtomo           (v1.7.2, NPC-companion
+--     pals - settlement guards'/merchants' pals lottery like wilds but build
+--     through this initializer; switch: wildLevelLimit.npcOtomo, registered
+--     best-effort so its absence never disarms the proven hooks)
 -- _ParamSetup is deliberately NOT rewritten (its explicit WazaList/StatusRank
--- are curated scripted spawns a species swap would desync); _NPCOtomo is left
--- alone too. In devMode a log-only post-hook on _ParamSetup records its fires
--- so its field pattern can be learned.
+-- are curated scripted spawns a species swap would desync, and its inserted
+-- TalentLevel param breaks the shared positional bindings anyway). In devMode
+-- a log-only post-hook on _ParamSetup records its fires so its field pattern
+-- can be learned. Unique (story) NPCs' authored companions are exempt on every
+-- variant.
 --
 -- Authority-side only (host/dedicated server): wild pals are world simulation,
 -- clients just see the result replicate. Depends only on config/role/
@@ -304,11 +310,21 @@ local function buildMap(includeAdaptations)
     end
 end
 
--- Shared handler for both rewrite variants (same first five params). Cheap
+-- Shared handler for the rewrite variants (identical first six params - the
+-- header shares WorldContextObject, CharacterID, UniqueNPCID, Level,
+-- OwnerPlayerUId, outParameter across plain, _PassiveSkillList AND _NPCOtomo;
+-- only _ParamSetup deviates, which is why it stays log-only). Cheap
 -- early-outs run in the spec's order so the common non-target spawn costs one
 -- id read + one table lookup; the real work (guid read, rewrite) is reached
 -- only for actual evolution targets and is inner-shielded.
-local function handleSpawn(CharacterID, Level, OwnerPlayerUId)
+local ownedSkipBudget = 5 -- devMode forensic: make "fired but skipped as
+                          -- owned" visible (it used to be indistinguishable
+                          -- from "never fired" - the male-Katress lesson)
+local uniqueSkipBudget = 5 -- same discipline for the unique-NPC exemption
+                           -- line: settlements rebuild their NPCs per area
+                           -- reload, and an unbudgeted line would drown the
+                           -- receipts this diff exists to collect
+local function handleSpawn(CharacterID, Level, OwnerPlayerUId, UniqueNPCID)
     if not enabled then return end
     -- authority gate (pure Lua, cheap), mirroring the primed scanner's: rewrite
     -- only where THIS process owns the world sim. The brief unknown-status
@@ -324,11 +340,35 @@ local function handleSpawn(CharacterID, Level, OwnerPlayerUId)
     -- a real target: the rest is rare, inner-shielded so nothing escapes into
     -- the native caller even past the outer pcall (double shield)
     pcall(function()
+        -- a UNIQUE NPC's designed companion is never touched: species, level
+        -- and gender are authored (the unique-NPC row can even force gender -
+        -- FPalUniqueNPCDatabaseRow.Gender), and rewriting a story character's
+        -- pal risks quest state. Wild spawns and generic settlement mobs
+        -- carry None here, so this is a no-op for the existing coverage.
+        if UniqueNPCID ~= nil then
+            local npcId = nil
+            pcall(function() npcId = UniqueNPCID:get():ToString() end)
+            if npcId ~= nil and npcId ~= "None" and npcId ~= "" then
+                if Config.devMode and uniqueSkipBudget > 0 then
+                    uniqueSkipBudget = uniqueSkipBudget - 1
+                    Log(string.format("[wildfilter] unique-npc skip %s (npc %s)",
+                        rawId, npcId))
+                end
+                return
+            end
+        end
         -- wildness: any non-zero guid component means an owned pal -> skip
         -- (same test as evolution.lua's isOwned, inverted)
         local g = OwnerPlayerUId:get()
         if not g then return end
-        if g.A ~= 0 or g.B ~= 0 or g.C ~= 0 or g.D ~= 0 then return end
+        if g.A ~= 0 or g.B ~= 0 or g.C ~= 0 or g.D ~= 0 then
+            if Config.devMode and ownedSkipBudget > 0 then
+                ownedSkipBudget = ownedSkipBudget - 1
+                Log(string.format("[wildfilter] owned-skip %s guid %s/%s/%s/%s",
+                    rawId, tostring(g.A), tostring(g.B), tostring(g.C), tostring(g.D)))
+            end
+            return
+        end
         local level = Level:get()
         if type(level) ~= "number" or level < 1 then return end
         local speciesFloor = floorOf(base)
@@ -367,20 +407,53 @@ local function handleSpawn(CharacterID, Level, OwnerPlayerUId)
     end)
 end
 
--- Registered pre callback (both rewrite variants). Outer pcall = shield 1;
--- handleSpawn adds shield 2 around the rewrite. A Lua error must never reach
--- the native call.
+-- Registered pre callback (plain + _PassiveSkillList variants). Outer pcall =
+-- shield 1; handleSpawn adds shield 2 around the rewrite. A Lua error must
+-- never reach the native call.
 local function preRewrite(self, WorldContextObject, CharacterID, UniqueNPCID, Level, OwnerPlayerUId)
     fires = fires + 1
-    pcall(handleSpawn, CharacterID, Level, OwnerPlayerUId)
+    pcall(handleSpawn, CharacterID, Level, OwnerPlayerUId, UniqueNPCID)
 end
 
--- Gender enforcement, shared by both rewrite variants. Runs POST so the species
+-- Pre callback for the _NPCOtomo variant (v1.7.2 NPC-companion coverage):
+-- the same shared handler, plus a budgeted devMode receipt that settles the
+-- male-Katress discrimination in one line - WHICH path settlement pals take,
+-- and what owner guid / unique-npc id they carry (if the guid turns out
+-- non-zero for NPC pals, the owner gate is the next thing to revisit).
+local npcReceiptBudget = 10
+local function preRewriteNpc(self, WorldContextObject, CharacterID, UniqueNPCID, Level, OwnerPlayerUId)
+    fires = fires + 1
+    if Config.devMode and npcReceiptBudget > 0 then
+        npcReceiptBudget = npcReceiptBudget - 1
+        pcall(function()
+            -- every optional field individually guarded into a local: this
+            -- receipt is the whole discriminator, and one unreadable field
+            -- must not cost the line. Only the CharacterID read can still
+            -- lose it (accepted: a receipt without the species is worthless
+            -- anyway, and the budget slot is already spent either way).
+            local own = "?"
+            pcall(function()
+                local g = OwnerPlayerUId:get()
+                own = string.format("%s/%s/%s/%s",
+                    tostring(g.A), tostring(g.B), tostring(g.C), tostring(g.D))
+            end)
+            local npc = "?"
+            pcall(function() npc = UniqueNPCID:get():ToString() end)
+            local lv = "?"
+            pcall(function() lv = tostring(Level:get()) end)
+            Log(string.format("[wildfilter] _NPCOtomo fired: %s lv %s npc=%s owner=%s",
+                CharacterID:get():ToString(), lv, npc, own))
+        end)
+    end
+    pcall(handleSpawn, CharacterID, Level, OwnerPlayerUId, UniqueNPCID)
+end
+
+-- Gender enforcement, shared by the rewrite variants. Runs POST so the species
 -- it reads is the one the pre-hook may have devolved to - the constraint has to
 -- land on the FINAL species. Same early-out discipline as handleSpawn: a spawn
 -- of an unconstrained species costs one id read, one substring and one table
 -- lookup before returning.
-local function handleGenderFix(CharacterID, OwnerPlayerUId, outParameter, ReturnValue)
+local function handleGenderFix(CharacterID, OwnerPlayerUId, outParameter, ReturnValue, UniqueNPCID)
     -- authority gate, identical to preRewrite's
     if not (Role.isDedicated() or ServerCheck.getStatus() == "local") then return end
     local rawId = CharacterID:get():ToString()
@@ -390,6 +463,20 @@ local function handleGenderFix(CharacterID, OwnerPlayerUId, outParameter, Return
     -- THE hot-path filter: the map forces no gender on this species -> done
     local want = requiredGender[base]
     if not want then return end
+    -- unique-NPC exemption, mirroring handleSpawn's: an authored companion's
+    -- gender is the row's business, and our write could race a data-driven
+    -- override (FPalUniqueNPCDatabaseRow.Gender). Deliberately fails OPEN
+    -- (a throw inside the guard leaves uniqueSkip false and the write
+    -- proceeds): a UniqueNPCID-specific read failure with a healthy
+    -- CharacterID read is a narrow structural oddity, and the module's
+    -- stance everywhere is fail-open on unreadable optional signals.
+    local uniqueSkip = false
+    pcall(function()
+        if UniqueNPCID == nil then return end
+        local npcId = UniqueNPCID:get():ToString()
+        uniqueSkip = (npcId ~= nil and npcId ~= "None" and npcId ~= "")
+    end)
+    if uniqueSkip then return end
     -- rare from here on; inner-shielded so nothing escapes into the native
     -- caller even past the callback's own pcall (double shield)
     --
@@ -489,6 +576,8 @@ end
 --   GetInitializedCharacterSaveParemter_PassiveSkillList
 --       ... outParameter, DisableRandomPassiveSkill, PassiveSkillList,
 --           RarePalAble                                                     -> 3
+--   GetInitializedCharacterSaveParemter_NPCOtomo
+--       ... outParameter (nothing after it)                                 -> 0
 -- so anything beyond that count is the return value; absent it, ReturnValue
 -- stays nil and the build is treated as successful (fail open).
 local function makeGenderPost(tailCount)
@@ -501,7 +590,7 @@ local function makeGenderPost(tailCount)
         local n = select("#", ...)
         local rv = nil
         if n > tailCount then rv = select(n, ...) end
-        pcall(handleGenderFix, CharacterID, OwnerPlayerUId, outParameter, rv)
+        pcall(handleGenderFix, CharacterID, OwnerPlayerUId, outParameter, rv, UniqueNPCID)
     end
 end
 
@@ -548,21 +637,35 @@ function WildFilter.init()
     -- pair: pre rewrites the species/level, post corrects the rolled gender of
     -- whatever species the pre left behind. Still ONE registration per path.
     local NOOP = function() end
-    -- the two load-bearing rewrite hooks only; the devMode _ParamSetup
+    -- the load-bearing rewrite hooks only; the devMode _ParamSetup
     -- diagnostic is registered best-effort below and never participates in the
-    -- retry budget or the fail-closed latch
+    -- retry budget or the fail-closed latch. The _NPCOtomo entry (v1.7.2)
+    -- extends the same rules to NPC-companion pals - settlement guards'
+    -- and merchants' pals lottery like wilds but build through their own
+    -- initializer, which is how a male Katress walked past a female-only map.
+    -- Own switch (wildLevelLimit.npcOtomo) so it can be disabled alone.
     local hooks = {
         { "/Script/Pal.PalUtility:GetInitializedCharacterSaveParemter",
           preRewrite, makeGenderPost(2) },
         { "/Script/Pal.PalUtility:GetInitializedCharacterSaveParemter_PassiveSkillList",
           preRewrite, makeGenderPost(3) },
     }
+    if cfg.npcOtomo ~= false then
+        -- optional: SDK-header presence is not live proof (census-first law -
+        -- the statuspage triggers were SDK-declared and dead). A failed
+        -- registration here must never join the fail-closed latch and kill
+        -- the two PROVEN hooks; it only costs the NPC extension.
+        hooks[#hooks + 1] =
+            { "/Script/Pal.PalUtility:GetInitializedCharacterSaveParemter_NPCOtomo",
+              preRewriteNpc, makeGenderPost(0), optional = true }
+    end
 
     -- register each target, pcall-guarded. Mirrors eggfilter.lua's retry
     -- discipline: the done-flag lives OUTSIDE the ExecuteInGameThread-queued
     -- closure because that call only QUEUES the work - a flag set inside is
     -- written after this tick already returned, so the NEXT tick observes it.
     local registered = {}
+    local npcHookWarned = false
     local function tryHooks()
         local allOk = true
         for _, h in ipairs(hooks) do
@@ -570,7 +673,18 @@ function WildFilter.init()
             if not registered[path] then
                 local ok = pcall(RegisterHook, path, h[2], h[3])
                 registered[path] = ok
-                allOk = allOk and ok
+                if h.optional then
+                    -- best-effort: never feeds allOk (the fail-closed latch is
+                    -- for load-bearing hooks only); warn once so the armed
+                    -- banner's coverage claim is corrected in the same log
+                    if not ok and not npcHookWarned then
+                        npcHookWarned = true
+                        Log("wild level limit: npc otomo hook registration failed "
+                            .. "(NPC-companion coverage unavailable; wild coverage unaffected)")
+                    end
+                else
+                    allOk = allOk and ok
+                end
             end
         end
         return allOk
@@ -622,6 +736,9 @@ function WildFilter.init()
         -- the count is what tells the user whether their map actually gates any
         -- species by gender (0 = the fix is armed but has nothing to do)
         table.insert(flags, string.format("gender-faithful: %g species", genderCount))
+    end
+    if cfg.npcOtomo ~= false then
+        table.insert(flags, "npc otomo covered")
     end
     Log(string.format("wild level limit armed (%s)", table.concat(flags, ", ")))
 end

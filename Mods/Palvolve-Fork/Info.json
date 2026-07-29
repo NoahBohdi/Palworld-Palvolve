@@ -1,8 +1,8 @@
-{
+﻿{
   "ModName": "Palvolve-Fork",
   "PackageName": "Palvolve-Fork",
   "Thumbnail": "thumbnail.png",
-  "Version": "1.7.1",
+  "Version": "1.7.2",
   "DebugMode": false,
   "MinRevision": 619,
   "Author": "DooDesch",

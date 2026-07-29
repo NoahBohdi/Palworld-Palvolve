@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.7.2] - 2026-07-29 (community build, with the author's permission)
+
+### Added
+
+- Evolutions announce themselves before they happen (`evolveNotify.flavorLine`, on by default): the moment you commit an evolution - F2 confirm, radial pick, a connected client's request, or auto-evolve firing - the notice feed reads **"What's this? Cattiva is evolving?"**, and the transformation itself begins about a second and a half later (`evolveNotify.flavorLeadMs`, default 1500, up to 5000; 0 keeps the line and skips the pause). Adaptation pairs get their own sentence - "What's this? Fuack is adapting to its environment!" - decided by what the pair IS, not by which stone it charges. The pal keeps acting normally through the pause and the result line ("Cattiva evolved into Naughty Cat! (Lv 19)") still lands at the commit, so an off-screen evolution loses nothing. Recalling the pal during the beat cancels it exactly like recalling it during the dissolve - and since nothing has been charged yet, there is nothing to refund. Wild and primed evolutions stay silent as always, and base-camp workers skip the beat: nobody is watching a camp three regions away.
+- NPC-companion pals obey your evolution map (`wildLevelLimit.npcOtomo`, on by default): the pals accompanying settlement guards, wandering merchants and faction NPCs now pass through the same level floors and gender rules as wild spawns. They always lotteried their species and level exactly like wilds, but they are built through a separate game path the filter never saw - which is how a male Katress could stroll through a village in a world whose map makes every Katress female. A unique (story) NPC's authored companion is always left untouched, and pals that already exist fix themselves on their next area reload - spawn-time rules never rewrite an existing individual. If the game build does not expose the NPC spawn path, the extension simply reports itself unavailable and the proven wild coverage is unaffected.
+
+### Fixed
+
+- Pressing the evolve key while a sequence (or the new pre-evolution beat) is already running now answers in chat instead of only in the log - a dead keypress during the beat looked like the mod ignoring input.
+- An evolution that fails to start on the host after a connected client's request (for example, the cost item vanished in the meantime) now tells the requester why, instead of leaving them with a flavor line and silence.
+
 ## [1.7.1] - 2026-07-26 (community build, with the author's permission)
 
 ### Added

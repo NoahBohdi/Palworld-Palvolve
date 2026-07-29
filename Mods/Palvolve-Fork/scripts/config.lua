@@ -33,10 +33,12 @@ local Conditions = require("conditions")
 --   Primed Pals (wild pals evolve at low HP) ............ primedPals.enabled
 --   wild level limit / devolve-at-spawn ................. wildLevelLimit.enabled
 --   gender-faithful wild spawns ......................... wildLevelLimit.genderFaithful
+--   NPC-companion pals obey the same rules .............. wildLevelLimit.npcOtomo
 --   withdraw-to-cancel (recall aborts + refunds) ........ withdrawCancels
 --   status-page evolution list .......................... statusEvolutions.enabled
 --   Palpedia Evolutions tab ............................. palpediaEvolutions.enabled
 --   evolution prompts (toast + chat line) ............... evolveNotify.enabled
+--   "What's this?" pre-evolution beat + pause ........... evolveNotify.flavorLine
 --   primed-stone naming & labels ........................ stoneNames.primedNaming
 --   material costs on top of the stone .................. costs.enabled
 -- The egg filter exists upstream too; the fork only keeps it ON by default
@@ -53,7 +55,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.7.1",
+    modVersion = "1.7.2",
 
     -- Unlock the catch-gated technologies (saddle, Pal gear) of the target species when a
     -- pal evolves, the same way capturing one would. Needs the native companion in
@@ -219,6 +221,20 @@ local Config = {
     evolveNotify = {
         enabled = true,
         chatFallback = true,
+        -- The anime beat: the moment an evolution is committed, the notice
+        -- feed reads "What's this? <name> is evolving?" (adaptation pairs:
+        -- "... is adapting to its environment!") and the actual
+        -- transformation starts flavorLeadMs later (the pal keeps acting
+        -- normally through the pause and freezes when the sequence proper
+        -- begins). 0 keeps the flavor line but starts the sequence
+        -- immediately; the pause is clamped to 5000ms. Applies to the F2
+        -- confirm, the radial pick, a connected client's request (the host
+        -- paces the whole sequence, so both sides share the beat) and
+        -- auto-evolve. Wild and primed evolutions stay silent as always;
+        -- base-camp evolutions skip the beat - nobody is watching a camp
+        -- three regions away.
+        flavorLine = true,
+        flavorLeadMs = 1500,
     },
 
     -- Evolution info on the pal status page: the detail overlay (a pal's
@@ -371,6 +387,14 @@ local Config = {
         includeAdaptations = true,
         exemptAlphas = true,
         genderFaithful = true,     -- gender-correct fully gender-gated species
+        -- NPC-companion pals (settlement guards', merchants' and faction
+        -- NPCs' pals) obey the same level floors and gender rules: they
+        -- lottery like wilds but build through their own initializer, which
+        -- previously bypassed the filter entirely. A unique (story) NPC's
+        -- authored companion is always left untouched. Already-spawned NPC
+        -- pals fix themselves on their next area reload - spawn-time rules
+        -- never rewrite an existing individual.
+        npcOtomo = true,
     },
 
     -- Map schema version; 5 = negatable conditions ("!" prefix), 4 = per-pair
@@ -1900,6 +1924,14 @@ if user then
         if user.evolveNotify.chatFallback ~= nil then
             Config.evolveNotify.chatFallback = user.evolveNotify.chatFallback == true
         end
+        if user.evolveNotify.flavorLine ~= nil then
+            Config.evolveNotify.flavorLine = user.evolveNotify.flavorLine == true
+        end
+        -- clamping happens at the read site (startEvolutionWithFlavor)
+        local flavorLead = tonumber(user.evolveNotify.flavorLeadMs)
+        if flavorLead ~= nil then
+            Config.evolveNotify.flavorLeadMs = flavorLead
+        end
     end
     if type(user.evolveProtection) == "table" then
         if user.evolveProtection.enabled ~= nil then
@@ -1934,6 +1966,9 @@ if user then
         end
         if user.wildLevelLimit.genderFaithful ~= nil then
             Config.wildLevelLimit.genderFaithful = user.wildLevelLimit.genderFaithful == true
+        end
+        if user.wildLevelLimit.npcOtomo ~= nil then
+            Config.wildLevelLimit.npcOtomo = user.wildLevelLimit.npcOtomo == true
         end
         if user.wildLevelLimit.mode ~= nil then
             -- validate to the two allowed strings; anything else -> "devolve"

@@ -315,6 +315,8 @@ local PROMPT_FALLBACK = {
     evolvedPrompt = "%s evolved into %s! (Lv %s)",
     evolvedPromptBase = "Base pal %s evolved into %s! (Lv %s)",
     evolvedNeedsResummon = "%s evolved into %s - if it did not reappear, resummon it to see the new form",
+    evolvingFlavor = "What's this? %s is evolving?",
+    adaptingFlavor = "What's this? %s is adapting to its environment!",
 }
 local function promptMsg(key, ...)
     local s = I18n.msg(key, ...)
@@ -388,6 +390,40 @@ local function announceEvolution(ownerCtx, fromId, toId, level, kind)
     else
         notifyProof("log only")
     end
+end
+
+-- The pre-sequence flavor beat (evolveNotify.flavorLine): "What's this? X is
+-- evolving?" lands the moment an evolution is committed, flavorLeadMs before
+-- the dissolve starts (startEvolutionWithFlavor, below performEvolution,
+-- owns the pause). Adaptation pairs get their own sentence - the pair's
+-- CATEGORY decides, not the stone it charges (the v1.5.0 rule). The portrait
+-- is the CURRENT species: nothing has changed yet, that is the point of the
+-- beat. Same surface contract as announceEvolution: relay for a remote
+-- owner, toast + optional chat locally, nothing anywhere when prompts are
+-- off - and nothing when flavorLine alone is off.
+local function announceFlavor(ownerCtx, pair, portraitId)
+    local en = Config.evolveNotify
+    if not en or en.enabled == false or en.flavorLine == false then return end
+    local fromId = tostring(pair and pair.from or "")
+    if fromId:sub(1, #BOSS_PREFIX) == BOSS_PREFIX then
+        fromId = fromId:sub(#BOSS_PREFIX + 1)
+    end
+    local key = (pair and pair.category == "adaptation")
+        and "adaptingFlavor" or "evolvingFlavor"
+    local msg = promptMsg(key, palDisplayName(fromId))
+    local remote = (ownerCtx ~= nil) and (ownerCtx.isLocal ~= true)
+    local wantChat = en.chatFallback ~= false
+    -- Role.notify logs the sentence itself; log here only on the local path
+    if not remote then Log(msg) end
+    if ownerCtx == nil then return end
+    if remote then
+        Role.notify(ownerCtx, msg, wantChat)
+        return
+    end
+    -- portrait follows announceEvolution's contract: the RAW id (an alpha's
+    -- BOSS_ form) is the real CharacterID the portrait helper resolves
+    localEvolutionToast(ownerCtx, msg, portraitId or (pair and pair.from) or nil)
+    if wantChat then Role.chat(ownerCtx, "[Palvolve] " .. msg) end
 end
 
 -- Otomo holder of a SPECIFIC player (never FindFirstOf: on a host with
@@ -1997,6 +2033,120 @@ local function performEvolution(p)
     return true
 end
 
+-- The anime beat (evolveNotify.flavorLine): announce "X is evolving?" first,
+-- hold for flavorLeadMs, THEN start the real sequence. The gap runs under
+-- the shared sequence lock - claimed here, before the first frame of delay -
+-- so auto-evolve and the base sweep cannot slip a second sequence into it;
+-- the watchdog's escape (currentAbort) is honored via the gap token and is
+-- pure Lua (it can run off the game thread). The gap touches NO actor state:
+-- performEvolution does its own freeze and position capture on entry, so
+-- every gap abort is a pure lock release with nothing to restore, and no
+-- cost or protection exists yet to unwind. A recall during the gap reads as
+-- the dissolve window's cancel gesture (its snooze/chat extras honor the
+-- withdrawCancels switch). With the feature off this is performEvolution
+-- verbatim - zero behavioral change; with flavorLeadMs = 0 the line fires
+-- and the sequence starts immediately.
+local function startEvolutionWithFlavor(p)
+    local en = Config.evolveNotify
+    local leadMs = 0
+    if en and en.enabled ~= false and en.flavorLine ~= false then
+        -- config-derived number: math.floor + clamp, never %d
+        leadMs = math.floor(tonumber(en.flavorLeadMs) or 1500)
+        if leadMs < 0 then leadMs = 0 end
+        if leadMs > 5000 then leadMs = 5000 end
+    end
+    -- flavor on, no pause requested: line first, sequence immediately (the
+    -- documented flavorLeadMs = 0 contract)
+    if leadMs == 0 then
+        announceFlavor(p.playerCtx, p.pair,
+            (p.isAlpha and (BOSS_PREFIX .. tostring(p.pair.from))) or p.pair.from)
+        return performEvolution(p)
+    end
+    -- claim the lock for the gap; performEvolution re-stamps these on entry.
+    -- The pal is deliberately NOT frozen during the beat: performEvolution
+    -- captures position/height on entry (after the gap), so a wandering pal
+    -- costs nothing but drama - while a wrapper-side freeze leaked its flag
+    -- on every post-gap abort path and on dedicated servers (whose sequence
+    -- never unfreezes; review majors x2). The beat is a toast and a pause.
+    pending = nil
+    sequenceRunning = true
+    sequenceStartedAt = os.clock()
+    local gap = { dead = false }
+    currentAbort = function()
+        -- watchdog escape; may run OFF the game thread (lockBusy runs in
+        -- tick contexts) - pure Lua only, nothing to restore since the gap
+        -- holds no actor state
+        gap.dead = true
+        sequenceRunning = false
+        currentAbort = nil
+    end
+    announceFlavor(p.playerCtx, p.pair,
+        (p.isAlpha and (BOSS_PREFIX .. tostring(p.pair.from))) or p.pair.from)
+    LoopAsync(leadMs, function()
+        ExecuteInGameThread(function()
+            if gap.dead then return end
+            gap.dead = true
+            -- revalidate everything the gap could invalidate: the handles
+            -- themselves and - the dissolve watcher's rule - that OUR pal is
+            -- still the summoned otomo (a recall is the cancel gesture, and a
+            -- recalled actor is pooled-but-valid, so IsValid alone is blind)
+            local alive = false
+            pcall(function()
+                alive = (p.actor and p.actor:IsValid()
+                    and p.param and p.param:IsValid()
+                    and (not p.holder or p.holder:IsValid())) == true
+            end)
+            local recalled = false
+            if alive and p.holder then
+                local same = false
+                pcall(function()
+                    local cur = p.holder:TryGetSpawnedOtomo()
+                    if cur and cur:IsValid() then
+                        local cp = paramOf(cur)
+                        same = (cp and cp:IsValid() and individualKey(cp) == p.key) == true
+                    end
+                end)
+                recalled = not same
+            end
+            if alive and not recalled then
+                -- a start failure here used to reach the requester
+                -- synchronously (netchannel relayed the reason as a private
+                -- [SYSTEM] line); with the beat in between, deliver it
+                -- ourselves or the player sees a flavor toast and silence
+                local started, reason = performEvolution(p)
+                if not started and reason and p.playerCtx then
+                    Role.chat(p.playerCtx, reason)
+                end
+                return
+            end
+            -- pure release: nothing was taken and nothing was touched during
+            -- the gap, so there is nothing to restore
+            sequenceRunning = false
+            currentAbort = nil
+            if recalled then
+                Log("Evolution cancelled: pal withdrawn during the flavor beat")
+                -- the cancel-gesture EXTRAS (snooze + chat) belong to the
+                -- withdraw-to-cancel feature and honor its switch; the abort
+                -- itself is unconditional - a pooled body cannot evolve
+                if Config.withdrawCancels ~= false then
+                    if p.key then
+                        local lv = nil
+                        pcall(function() lv = p.param:GetLevel() end)
+                        if lv then autoSnooze[p.key] = lv end
+                    end
+                    if p.playerCtx then
+                        Role.chat(p.playerCtx, I18n.msg("cancelWithdrawn"))
+                    end
+                end
+            else
+                Log("Evolution aborted: pal/holder no longer valid (flavor beat)")
+            end
+        end)
+        return true
+    end)
+    return true
+end
+
 -- Guard for the connected-client transmit path: only hand an evolve request to a
 -- host we have confirmed runs Palvolve. In the short window right after joining
 -- the host's greet may not have arrived yet, and on a vanilla host the carrier
@@ -2030,6 +2180,10 @@ function Evolution.check()
     lastManualActionAt = os.clock()
     if lockBusy() then
         Log(I18n.msg("evolutionRunning"))
+        -- chatted, not just logged: during the flavor beat the only visible
+        -- state is a toast, so a silent dead F2 reads as ignored input (the
+        -- radial path already chats this same refusal)
+        Role.chat(Role.localPlayerCtx(), I18n.msg("evolutionRunning"))
         return
     end
     local playerCtx = Role.localPlayerCtx()
@@ -2100,7 +2254,7 @@ function Evolution.check()
         if pending.key == key then
             if Role.hasWorldAuthority() then
                 -- use FRESH handles (the pal may have been resummoned since arming)
-                performEvolution({ actor = actor, param = param, pair = pair, holder = holder,
+                startEvolutionWithFlavor({ actor = actor, param = param, pair = pair, holder = holder,
                     key = key, isAlpha = isAlpha, playerCtx = playerCtx })
             else
                 -- connected client: the confirm travels to the host, which
@@ -2329,7 +2483,7 @@ return false, I18n.msg("selectionOutdated", palDisplayName(id), palDisplayName(f
     -- ok = the sequence STARTED; asynchronous stage failures surface via
     -- the sequence's own logging/abort handling (the network layer sends
     -- no completion acknowledgements)
-    local started, reason = performEvolution({ actor = actor, param = param, pair = pair,
+    local started, reason = startEvolutionWithFlavor({ actor = actor, param = param, pair = pair,
         holder = holder, key = individualKey(param), isAlpha = isAlpha,
         playerCtx = playerCtx })
     if not started then
@@ -2794,7 +2948,7 @@ local function autoEvolveTick()
     }
     if authority then
         Log(string.format("Auto-evolve: %s -> %s (Lv %d, free)", pair.from, pair.to, level))
-        local started = performEvolution({ actor = actor, param = param, pair = pair,
+        local started = startEvolutionWithFlavor({ actor = actor, param = param, pair = pair,
             holder = holder, key = key, isAlpha = isAlpha, playerCtx = playerCtx })
         if started then
             Role.chat(playerCtx, I18n.msg("evolvingInto", palDisplayName(pair.to)))
