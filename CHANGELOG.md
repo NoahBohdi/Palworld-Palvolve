@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.3] - 2026-07-29 (community build, with the author's permission)
+
+### Changed
+
+- Eggs now respect cross-species adaptations (`eggFilter.gateCrossAdaptations`, on by default). The egg filter has always turned evolved forms back into their base species at hatch - but it followed **evolution** edges only, and an "adaptation" that leads to a whole different species (Dinossom's Earth branch into Braloha, say) slipped through: a Braloha egg hatched a Braloha in a world where Braloha is supposed to be earned. Now an adaptation edge that changes species gates eggs exactly like an evolution - a Braloha egg hatches Dinossom (or its Electric variant, as base families always worked) - while same-species element variants (Kelpie into Kelpie Ignis) keep hatching unchanged, so variant breeding stays possible. The map's own naming tells the two apart; set the switch to `false` for the old evolution-chains-only rule. The startup line now names the mode it is running.
+- The egg filter explains itself in `devMode`: one line per distinct species that passes through unfiltered despite appearing in your map ("pass-through X (no gated ancestry)") and one per special egg left alone (WorldTree / Mutation eggs, or an egg whose item type cannot be read). The Braloha question - "did the filter miss this egg or judge it?" - is now answered by a single log line instead of an investigation.
+
 ## [1.7.2] - 2026-07-29 (community build, with the author's permission)
 
 ### Added

@@ -1,7 +1,9 @@
--- Palvolve egg filter: eggs only ever hatch BASE forms, following EVOLUTION
--- chains only. Element adaptations are never gated - an egg of a pure element
--- variant hatches unchanged, and a normalized egg may hatch the base in any of
--- its element variants (see Config.baseFormsOf).
+-- Palvolve egg filter: eggs only ever hatch BASE forms. Evolution chains
+-- always gate; since v1.7.3 CROSS-SPECIES adaptation edges gate too by
+-- default (eggFilter.gateCrossAdaptations - the classification happens in
+-- config.lua's eggParents). Same-species element variants are never gated -
+-- an egg of a pure element variant hatches unchanged, and a normalized egg
+-- may hatch the base in any of its element variants (see Config.baseFormsOf).
 --
 -- Server-side hooks on the incubator model:
 --   OnFinishWorkInServer (hatch-complete)   - PRIMARY. The game writes the
@@ -23,6 +25,36 @@ local EggFilter = {}
 
 local function Log(msg)
     print(string.format("[Palvolve] %s\n", msg))
+end
+
+-- devMode forensics (v1.7.3): "fired and passed" used to be indistinguishable
+-- from "never fired" - the Braloha investigation had to reconstruct the
+-- verdict from the map instead of one log line. One line per DISTINCT id
+-- (the same egg re-fires its hooks 4+ times across place/finish/hatch, and
+-- an egg the filter itself normalized re-enters as its base id), budget-
+-- capped so a zoo of distinct species still cannot flood a session.
+local passLogBudget = 5
+local passLogged = {}
+local specialLogBudget = 5
+local specialLogged = {}
+
+-- The pass-through line only speaks about ids the MAP knows (from or to,
+-- enabled or not): a never-mapped base species passing through is trivially
+-- expected and would burn the budget before the one interesting id - a
+-- mapped species that passed anyway (disabled edge, classification surprise)
+-- - ever logs. Built lazily so it reflects the merged user map.
+local mappedIds = nil
+local function isMappedId(id)
+    if mappedIds == nil then
+        mappedIds = {}
+        pcall(function()
+            for _, p in ipairs(Config.map) do
+                if type(p.from) == "string" then mappedIds[p.from] = true end
+                if type(p.to) == "string" then mappedIds[p.to] = true end
+            end
+        end)
+    end
+    return mappedIds[(tostring(id)):gsub("^BOSS_", "")] == true
 end
 
 -- Distinct base candidates for an id (self excluded), via the unprefixed id.
@@ -64,10 +96,22 @@ local function normalizeEgg(eggData, hatchedParam)
         local sid = ""
         pcall(function() sid = eggData.StaticId:ToString() end)
         if sid == "" or sid:find("PalEgg_WorldTree", 1, true) or sid:find("PalEgg_MutationPal", 1, true) then
+            local skey = (sid == "") and "<unreadable>" or sid
+            if Config.devMode and specialLogBudget > 0 and not specialLogged[skey] then
+                specialLogged[skey] = true
+                specialLogBudget = specialLogBudget - 1
+                Log(string.format("Egg filter: special/unreadable egg untouched (StaticId=%s)", skey))
+            end
             return
         end
         local eggId = eggData.CharacterID:ToString()
         local base = pickBase(eggId)
+        if not base and Config.devMode and passLogBudget > 0
+            and not passLogged[eggId] and isMappedId(eggId) then
+            passLogged[eggId] = true
+            passLogBudget = passLogBudget - 1
+            Log(string.format("Egg filter: pass-through %s (no gated ancestry)", eggId))
+        end
         if base then
             eggData.CharacterID = FName(base)
             pcall(function() eggData.SaveParameter.CharacterID = FName(base) end)
@@ -159,7 +203,11 @@ function EggFilter.init()
             return false
         end)
     end
-    Log("Egg filter active: eggs hatch base forms (evolution chains only)")
+    local gateCross = not (Config.eggFilter
+        and Config.eggFilter.gateCrossAdaptations == false)
+    Log("Egg filter active: eggs hatch base forms ("
+        .. (gateCross and "evolution chains + cross-species adaptations"
+            or "evolution chains only") .. ")")
 end
 
 return EggFilter

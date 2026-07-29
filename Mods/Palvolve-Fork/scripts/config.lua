@@ -34,6 +34,7 @@ local Conditions = require("conditions")
 --   wild level limit / devolve-at-spawn ................. wildLevelLimit.enabled
 --   gender-faithful wild spawns ......................... wildLevelLimit.genderFaithful
 --   NPC-companion pals obey the same rules .............. wildLevelLimit.npcOtomo
+--   cross-species adaptations gate eggs ................. eggFilter.gateCrossAdaptations
 --   withdraw-to-cancel (recall aborts + refunds) ........ withdrawCancels
 --   status-page evolution list .......................... statusEvolutions.enabled
 --   Palpedia Evolutions tab ............................. palpediaEvolutions.enabled
@@ -41,8 +42,9 @@ local Conditions = require("conditions")
 --   "What's this?" pre-evolution beat + pause ........... evolveNotify.flavorLine
 --   primed-stone naming & labels ........................ stoneNames.primedNaming
 --   material costs on top of the stone .................. costs.enabled
--- The egg filter exists upstream too; the fork only keeps it ON by default
--- (eggFilter.enabled). Everything NOT listed - rollback, the radial info,
+-- The egg filter exists upstream too; the fork keeps it ON by default
+-- (eggFilter.enabled) and extends its semantics (gateCrossAdaptations
+-- above is fork-only). Everything NOT listed - rollback, the radial info,
 -- the bench and its recipes, conditions, the layered grand finale
 -- (finale.style / digimon.elementColors), the catch-tech unlock
 -- (unlockCatchTech) - is upstream behavior with upstream's own switches.
@@ -55,7 +57,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.7.2",
+    modVersion = "1.7.3",
 
     -- Unlock the catch-gated technologies (saddle, Pal gear) of the target species when a
     -- pal evolves, the same way capturing one would. Needs the native companion in
@@ -362,6 +364,14 @@ local Config = {
     -- their base species while hatching); funchain results stay allowed.
     eggFilter = {
         enabled = true,
+        -- An "adaptation" edge that CHANGES SPECIES (Dinossom -> Braloha)
+        -- gates eggs like an evolution: the reached species is earn-only and
+        -- its eggs hatch the base family instead. Same-species element
+        -- variants (Kelpie -> Kelpie_Fire) are exempt and keep hatching
+        -- unchanged - the map's own naming (to = from .. "_Suffix") is the
+        -- discriminator. false restores the pre-1.7.3 evolution-chains-only
+        -- rule, under which a Braloha egg hatches a Braloha.
+        gateCrossAdaptations = true,
     },
 
     -- Wild level limit: when a WILD pal rolls a species its level could not
@@ -1645,13 +1655,29 @@ local function eggParents()
             for _, x in ipairs(list) do if x == v then return end end
             table.insert(list, v)
         end
+        -- v1.7.3 (eggFilter.gateCrossAdaptations, default on): an adaptation
+        -- that CHANGES SPECIES is an earned form like any evolution and joins
+        -- the evolution-parent map, so eggs of it normalize to the base
+        -- family. Only same-species element variants (to = from .. "_Suffix",
+        -- the map's own naming convention) keep the never-gated adaptation
+        -- treatment. With the switch off the classification is bit-identical
+        -- to pre-1.7.3.
+        local gateCross = not (Config.eggFilter
+            and Config.eggFilter.gateCrossAdaptations == false)
         for _, pair in ipairs(Config.map) do
             if pair.enabled then
                 if pair.category == "evolution" then
                     add(evoParentsCache, pair.to, pair.from)
                 elseif pair.category == "adaptation" then
-                    add(adaParentsCache, pair.to, pair.from)
-                    add(adaChildrenCache, pair.from, pair.to)
+                    local variant = type(pair.to) == "string"
+                        and type(pair.from) == "string"
+                        and pair.to:sub(1, #pair.from + 1) == (pair.from .. "_")
+                    if variant or not gateCross then
+                        add(adaParentsCache, pair.to, pair.from)
+                        add(adaChildrenCache, pair.from, pair.to)
+                    else
+                        add(evoParentsCache, pair.to, pair.from)
+                    end
                 end
             end
         end
@@ -1854,8 +1880,13 @@ if user then
             evoParentsCache = nil
         end
     end
-    if type(user.eggFilter) == "table" and user.eggFilter.enabled ~= nil then
-        Config.eggFilter.enabled = user.eggFilter.enabled == true
+    if type(user.eggFilter) == "table" then
+        if user.eggFilter.enabled ~= nil then
+            Config.eggFilter.enabled = user.eggFilter.enabled == true
+        end
+        if user.eggFilter.gateCrossAdaptations ~= nil then
+            Config.eggFilter.gateCrossAdaptations = user.eggFilter.gateCrossAdaptations == true
+        end
     end
     if user.requireStone ~= nil then
         Config.requireStone = user.requireStone == true
