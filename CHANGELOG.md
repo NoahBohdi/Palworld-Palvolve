@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.4] - 2026-07-29 (community build, with the author's permission)
+
+### Fixed
+
+- Eggs already incubating - or already sitting ready to hatch - when a save loads now obey the egg filter too. A ready egg restored from a save had already passed the moment the filter watched (its incubation finished before the save), and collecting it went through a game path the filter never saw - which is how a Braloha egg hatched a Braloha on a world that gates them. Two layers close it: once per world, as soon as the save has settled, every incubator is swept and its eggs normalized in place; and the multi-egg incubator's collect buttons are now intercepted directly, normalizing every slot before the game builds the pal. Nothing is left to the timing of who clicks what.
+- Evolution prompts respect a chat-free setup: with `evolveNotify.chatFallback = false` the "Evolving into ..." progress lines no longer appear in chat either - the notice-feed toast is the one surface, and the auto-evolve line no longer names the evolution target during the "What's this?" beat's pause.
+- The egg filter narrates itself properly in `devMode`: every hook prints budgeted fire receipts with the incubator class, a hook that finds no readable egg data says so, a hook that fails to register is named in the log, and the load sweep reports how many incubators it walked. "It hatched wrong and the log says nothing" cannot happen again.
+
 ## [1.7.3] - 2026-07-29 (community build, with the author's permission)
 
 ### Changed

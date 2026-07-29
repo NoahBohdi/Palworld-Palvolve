@@ -2692,7 +2692,13 @@ function Evolution.onNetSignal(kind)
         -- form" into a localized sentence - the host's own announce names the
         -- real species, so nothing is lost and nothing contradicts it.
         if lastRemotePair then
-            Role.chat(playerCtx, I18n.msg("evolvingInto", palDisplayName(lastRemotePair.to)))
+            -- notification-class chat: honors the SAME contract as every
+            -- other unsolicited line (enabled first, then chatFallback -
+            -- announceEvolution's wantChat; v1.7.4)
+            local en = Config.evolveNotify
+            if en and en.enabled ~= false and en.chatFallback ~= false then
+                Role.chat(playerCtx, I18n.msg("evolvingInto", palDisplayName(lastRemotePair.to)))
+            end
         end
         pcall(function() playFanfare(actor) end)
         pcall(function() FX.onDissolve(remoteCtx) end)
@@ -2951,7 +2957,14 @@ local function autoEvolveTick()
         local started = startEvolutionWithFlavor({ actor = actor, param = param, pair = pair,
             holder = holder, key = key, isAlpha = isAlpha, playerCtx = playerCtx })
         if started then
-            Role.chat(playerCtx, I18n.msg("evolvingInto", palDisplayName(pair.to)))
+            -- notification-class chat: honors the full contract (enabled,
+            -- then chatFallback; v1.7.4). It also names the TARGET during
+            -- the flavor beat's pause, so with the beat on it was a spoiler
+            -- as well as a duplicate.
+            local en = Config.evolveNotify
+            if en and en.enabled ~= false and en.chatFallback ~= false then
+                Role.chat(playerCtx, I18n.msg("evolvingInto", palDisplayName(pair.to)))
+            end
         end
     else
         -- fire-and-forget, like the radial path: the host re-derives and
