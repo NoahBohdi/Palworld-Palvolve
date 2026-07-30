@@ -1,0 +1,1363 @@
+{
+  "__meta": {
+    "source": "PalCalc db.json v27 (github.com/tylercamp/palcalc)",
+    "vintage": "data updated 2026-07-28, mined 2026-07-30; 8/8 spot-checks vs paldb.cc"
+  },
+  "Alpaca": {
+    "Farming": 2
+  },
+  "AmaterasuWolf": {
+    "Kindling": 3
+  },
+  "AmaterasuWolf_Dark": {
+    "Kindling": 4
+  },
+  "Anubis": {
+    "Handiwork": 6,
+    "Mining": 6,
+    "Transport": 4
+  },
+  "BadCatgirl": {
+    "Handiwork": 4,
+    "Gathering": 4,
+    "Lumbering": 2,
+    "Transport": 3
+  },
+  "Baphomet": {
+    "Kindling": 3,
+    "Handiwork": 2,
+    "Mining": 3,
+    "Transport": 2
+  },
+  "Baphomet_Dark": {
+    "Handiwork": 3,
+    "Mining": 4,
+    "Transport": 3
+  },
+  "Bastet": {
+    "Gathering": 1,
+    "Farming": 1
+  },
+  "Bastet_Ice": {
+    "Cooling": 1,
+    "Farming": 1
+  },
+  "BerryGoat": {
+    "Planting": 2,
+    "Farming": 1
+  },
+  "BerryGoat_Dark": {
+    "Planting": 2,
+    "Farming": 1
+  },
+  "BirdDragon": {
+    "Kindling": 2,
+    "Transport": 3
+  },
+  "BirdDragon_Ice": {
+    "Cooling": 2,
+    "Transport": 3
+  },
+  "BlackCentaur": {
+    "Lumbering": 6,
+    "Mining": 6
+  },
+  "BlackGriffon": {
+    "Gathering": 2
+  },
+  "BlackMetalDragon": {
+    "Handiwork": 3,
+    "Mining": 7
+  },
+  "BlackPuppy": {
+    "Gathering": 2
+  },
+  "BlackPuppy_Ice": {
+    "Gathering": 2,
+    "Cooling": 2
+  },
+  "BlueberryFairy": {
+    "Planting": 3,
+    "Handiwork": 1,
+    "Gathering": 2,
+    "Medicine": 3,
+    "Transport": 1
+  },
+  "BlueDragon": {
+    "Watering": 4
+  },
+  "BlueDragon_Ice": {
+    "Cooling": 4
+  },
+  "BluePlatypus": {
+    "Watering": 1,
+    "Handiwork": 1,
+    "Transport": 1
+  },
+  "BluePlatypus_Fire": {
+    "Kindling": 2,
+    "Watering": 2,
+    "Handiwork": 1,
+    "Transport": 1
+  },
+  "BlueSkyDragon": {
+    "Watering": 8,
+    "Gathering": 5
+  },
+  "BlueThunderHorse": {
+    "Electricity": 5
+  },
+  "Boar": {
+    "Mining": 1
+  },
+  "BrownRabbit": {
+    "Handiwork": 3,
+    "Gathering": 4,
+    "Mining": 2,
+    "Transport": 1
+  },
+  "CactusDoll": {
+    "Planting": 3,
+    "Gathering": 3,
+    "Transport": 1
+  },
+  "CactusDoll_Dark": {
+    "Planting": 3,
+    "Gathering": 3,
+    "Transport": 1
+  },
+  "CandleGhost": {
+    "Kindling": 3,
+    "Handiwork": 3,
+    "Gathering": 2,
+    "Mining": 3,
+    "Farming": 2
+  },
+  "CaptainPenguin": {
+    "Watering": 2,
+    "Handiwork": 2,
+    "Mining": 3,
+    "Cooling": 2,
+    "Transport": 3
+  },
+  "CaptainPenguin_Black": {
+    "Watering": 2,
+    "Electricity": 3,
+    "Handiwork": 2,
+    "Mining": 3,
+    "Transport": 3
+  },
+  "Carbunclo": {
+    "Planting": 1,
+    "Handiwork": 1,
+    "Gathering": 1,
+    "Lumbering": 1,
+    "Medicine": 1
+  },
+  "CatBat": {
+    "Gathering": 2,
+    "Mining": 3,
+    "Transport": 2
+  },
+  "CatMage": {
+    "Handiwork": 3,
+    "Medicine": 3,
+    "Transport": 2
+  },
+  "CatMage_Fire": {
+    "Kindling": 3,
+    "Handiwork": 3,
+    "Medicine": 3,
+    "Transport": 2
+  },
+  "CatVampire": {
+    "Medicine": 3
+  },
+  "ChickenPal": {
+    "Gathering": 1,
+    "Farming": 1
+  },
+  "ClioneTwins": {
+    "Watering": 1,
+    "Handiwork": 2,
+    "Transport": 1
+  },
+  "CloverFairy": {
+    "Planting": 1,
+    "Gathering": 1
+  },
+  "ClownRabbit": {
+    "Kindling": 7,
+    "Handiwork": 5,
+    "Medicine": 4,
+    "Transport": 2
+  },
+  "ColorfulBird": {
+    "Gathering": 1
+  },
+  "CowPal": {
+    "Farming": 2
+  },
+  "CubeTurtle": {
+    "Mining": 4
+  },
+  "CubeTurtle_Neutral": {
+    "Mining": 6
+  },
+  "CuteButterfly": {
+    "Planting": 2,
+    "Gathering": 2,
+    "Medicine": 2
+  },
+  "CuteFox": {
+    "Gathering": 1,
+    "Farming": 1
+  },
+  "CuteMole": {
+    "Handiwork": 1,
+    "Mining": 1,
+    "Transport": 1
+  },
+  "DandelionGirl": {
+    "Planting": 2,
+    "Transport": 2
+  },
+  "DarkAlien": {
+    "Lumbering": 3,
+    "Transport": 2
+  },
+  "DarkCrow": {
+    "Lumbering": 2,
+    "Farming": 1
+  },
+  "DarkFlameFox": {
+    "Kindling": 4,
+    "Handiwork": 5,
+    "Medicine": 3,
+    "Transport": 2
+  },
+  "DarkMechaDragon": {
+    "Gathering": 2
+  },
+  "DarkScorpion": {
+    "Lumbering": 3,
+    "Mining": 5
+  },
+  "DarkScorpion_Ground": {
+    "Lumbering": 3,
+    "Mining": 6
+  },
+  "Deer": {
+    "Lumbering": 2
+  },
+  "Deer_Ground": {
+    "Lumbering": 2
+  },
+  "DomeArmorDragon": {
+    "Mining": 8
+  },
+  "DreamDemon": {
+    "Handiwork": 1,
+    "Gathering": 1,
+    "Transport": 1
+  },
+  "DrillGame": {
+    "Mining": 4
+  },
+  "Eagle": {
+    "Gathering": 2
+  },
+  "ElecCat": {
+    "Electricity": 1,
+    "Handiwork": 1,
+    "Transport": 1,
+    "Farming": 1
+  },
+  "ElecLizard": {
+    "Electricity": 3
+  },
+  "ElecPanda": {
+    "Electricity": 5,
+    "Handiwork": 4,
+    "Lumbering": 3,
+    "Transport": 5
+  },
+  "ElecPomeranian": {
+    "Electricity": 2,
+    "Transport": 1
+  },
+  "ElecSnail": {
+    "Electricity": 4
+  },
+  "ElecSnail_Ground": {
+    "Electricity": 4
+  },
+  "FairyDragon": {
+    "Lumbering": 3
+  },
+  "FairyDragon_Water": {
+    "Watering": 4,
+    "Lumbering": 3
+  },
+  "FeatherOstrich": {
+    "Gathering": 2
+  },
+  "FengyunDeeper": {
+    "Lumbering": 3
+  },
+  "FengyunDeeper_Electric": {
+    "Electricity": 5,
+    "Lumbering": 4
+  },
+  "FireKirin": {
+    "Kindling": 4,
+    "Lumbering": 2
+  },
+  "FireKirin_Dark": {
+    "Kindling": 4,
+    "Lumbering": 3
+  },
+  "FlameBambi": {
+    "Kindling": 1,
+    "Farming": 1
+  },
+  "FlameBuffalo": {
+    "Kindling": 3,
+    "Lumbering": 2
+  },
+  "FlowerDinosaur": {
+    "Planting": 3,
+    "Lumbering": 3
+  },
+  "FlowerDinosaur_Electric": {
+    "Electricity": 3,
+    "Lumbering": 4
+  },
+  "FlowerDoll": {
+    "Planting": 4,
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Medicine": 4,
+    "Transport": 2
+  },
+  "FlowerDoll_Fire": {
+    "Kindling": 4,
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Medicine": 4,
+    "Transport": 2
+  },
+  "FlowerPrince": {
+    "Planting": 8,
+    "Handiwork": 6,
+    "Gathering": 5,
+    "Medicine": 6,
+    "Transport": 3
+  },
+  "FlowerRabbit": {
+    "Planting": 2,
+    "Handiwork": 2,
+    "Gathering": 2,
+    "Medicine": 1,
+    "Transport": 1
+  },
+  "FluffyBird": {
+    "Cooling": 2,
+    "Transport": 1
+  },
+  "FlyingManta": {
+    "Watering": 1,
+    "Transport": 1
+  },
+  "FlyingManta_Thunder": {
+    "Watering": 1,
+    "Electricity": 2,
+    "Transport": 1
+  },
+  "FoxExorcist": {
+    "Kindling": 7,
+    "Handiwork": 6,
+    "Transport": 2
+  },
+  "FoxMage": {
+    "Kindling": 3,
+    "Handiwork": 3,
+    "Transport": 2
+  },
+  "FoxMage_Dark": {
+    "Kindling": 4,
+    "Handiwork": 4,
+    "Transport": 2
+  },
+  "Ganesha": {
+    "Watering": 1
+  },
+  "Garm": {
+    "Gathering": 1
+  },
+  "GhostAnglerfish": {
+    "Watering": 5,
+    "Transport": 2
+  },
+  "GhostAnglerfish_Fire": {
+    "Kindling": 5,
+    "Watering": 5,
+    "Transport": 2
+  },
+  "GhostBeast": {
+    "Gathering": 4,
+    "Mining": 4
+  },
+  "GhostBlackCat": {
+    "Handiwork": 2,
+    "Lumbering": 1,
+    "Medicine": 1,
+    "Transport": 1
+  },
+  "GhostDragon": {
+    "Transport": 6
+  },
+  "GhostDragon_Fire": {
+    "Kindling": 6,
+    "Transport": 6
+  },
+  "GhostRabbit": {
+    "Handiwork": 4,
+    "Transport": 2
+  },
+  "GhostRabbit_Grass": {
+    "Planting": 3,
+    "Handiwork": 4,
+    "Transport": 2
+  },
+  "GoldenHorse": {
+    "Gathering": 5
+  },
+  "Gorilla": {
+    "Handiwork": 2,
+    "Lumbering": 3,
+    "Transport": 3
+  },
+  "Gorilla_Ground": {
+    "Handiwork": 2,
+    "Mining": 3,
+    "Transport": 3
+  },
+  "GrassGolem": {
+    "Planting": 3,
+    "Gathering": 3,
+    "Lumbering": 5,
+    "Mining": 6,
+    "Transport": 6
+  },
+  "GrassGolem_Dark": {
+    "Planting": 3,
+    "Gathering": 3,
+    "Lumbering": 5,
+    "Mining": 6,
+    "Transport": 6
+  },
+  "GrassMammoth": {
+    "Planting": 4,
+    "Lumbering": 4,
+    "Mining": 4
+  },
+  "GrassMammoth_Ice": {
+    "Lumbering": 5,
+    "Mining": 4,
+    "Cooling": 5
+  },
+  "GrassMinotaur": {
+    "Planting": 3,
+    "Gathering": 2,
+    "Lumbering": 3,
+    "Mining": 2,
+    "Transport": 3
+  },
+  "GrassMinotaur_Ice": {
+    "Lumbering": 3,
+    "Mining": 3,
+    "Cooling": 5,
+    "Transport": 3
+  },
+  "GrassPanda": {
+    "Planting": 3,
+    "Handiwork": 2,
+    "Lumbering": 4,
+    "Transport": 4
+  },
+  "GrassPanda_Electric": {
+    "Electricity": 4,
+    "Handiwork": 3,
+    "Lumbering": 4,
+    "Transport": 4
+  },
+  "GrassRabbitMan": {
+    "Planting": 4,
+    "Handiwork": 5,
+    "Gathering": 5,
+    "Lumbering": 3,
+    "Transport": 3
+  },
+  "GrimGirl": {
+    "Handiwork": 6,
+    "Lumbering": 3,
+    "Medicine": 5,
+    "Transport": 2
+  },
+  "GuardianDog": {
+    "Gathering": 2
+  },
+  "HadesBird": {
+    "Transport": 4
+  },
+  "HadesBird_Electric": {
+    "Electricity": 4,
+    "Transport": 5
+  },
+  "HawkBird": {
+    "Gathering": 2
+  },
+  "Hedgehog": {
+    "Electricity": 1
+  },
+  "Hedgehog_Ice": {
+    "Cooling": 1
+  },
+  "HerculesBeetle": {
+    "Planting": 3,
+    "Handiwork": 3,
+    "Lumbering": 4,
+    "Transport": 5
+  },
+  "HerculesBeetle_Ground": {
+    "Handiwork": 2,
+    "Mining": 5,
+    "Transport": 5
+  },
+  "HoodGhost": {
+    "Handiwork": 1,
+    "Transport": 1
+  },
+  "Horus": {
+    "Kindling": 6,
+    "Transport": 3
+  },
+  "Horus_Water": {
+    "Watering": 6,
+    "Transport": 5
+  },
+  "IceCrocodile": {
+    "Watering": 2,
+    "Cooling": 3,
+    "Transport": 1
+  },
+  "IceDeer": {
+    "Lumbering": 3,
+    "Cooling": 3
+  },
+  "IceFox": {
+    "Cooling": 4,
+    "Farming": 3
+  },
+  "IceHorse": {
+    "Cooling": 7
+  },
+  "IceHorse_Dark": {
+    "Gathering": 7
+  },
+  "IceNarwhal": {
+    "Watering": 5,
+    "Cooling": 6
+  },
+  "IceNarwhal_Fire": {
+    "Kindling": 5,
+    "Cooling": 6
+  },
+  "IceSeal": {
+    "Watering": 3,
+    "Cooling": 4
+  },
+  "IceSeal_Ground": {
+    "Mining": 4,
+    "Cooling": 4
+  },
+  "IceWitch": {
+    "Handiwork": 5,
+    "Medicine": 4,
+    "Cooling": 5,
+    "Transport": 2
+  },
+  "JellyfishFairy": {
+    "Watering": 2,
+    "Handiwork": 1,
+    "Transport": 1
+  },
+  "JellyfishGhost": {
+    "Watering": 2,
+    "Handiwork": 1,
+    "Medicine": 1,
+    "Transport": 1
+  },
+  "JetDragon": {
+    "Gathering": 8
+  },
+  "KabukiMan": {
+    "Kindling": 8,
+    "Handiwork": 6,
+    "Gathering": 5,
+    "Transport": 5
+  },
+  "Kelpie": {
+    "Watering": 1,
+    "Farming": 1
+  },
+  "Kelpie_Fire": {
+    "Kindling": 1,
+    "Farming": 1
+  },
+  "KendoFrog": {
+    "Watering": 1,
+    "Handiwork": 1,
+    "Gathering": 1,
+    "Transport": 1
+  },
+  "KendoFrog_Dark": {
+    "Watering": 1,
+    "Handiwork": 2,
+    "Gathering": 1,
+    "Transport": 1
+  },
+  "KingAlpaca": {
+    "Gathering": 2
+  },
+  "KingAlpaca_Ice": {
+    "Gathering": 2,
+    "Cooling": 4
+  },
+  "KingBahamut": {
+    "Kindling": 6,
+    "Mining": 7
+  },
+  "KingBahamut_Dragon": {
+    "Kindling": 6,
+    "Mining": 7
+  },
+  "KingSunfish": {
+    "Watering": 4
+  },
+  "KingSunfish_Thunder": {
+    "Watering": 4,
+    "Electricity": 6
+  },
+  "KingWhale": {},
+  "Kirin": {
+    "Electricity": 3,
+    "Lumbering": 1
+  },
+  "Kirin_Ice": {
+    "Lumbering": 3,
+    "Cooling": 6
+  },
+  "Kitsunebi": {
+    "Kindling": 1
+  },
+  "Kitsunebi_Ice": {
+    "Cooling": 2
+  },
+  "LanternButler": {
+    "Kindling": 4,
+    "Handiwork": 4,
+    "Medicine": 4
+  },
+  "LavaGirl": {
+    "Kindling": 1,
+    "Handiwork": 1,
+    "Transport": 1,
+    "Farming": 1
+  },
+  "LazyCatfish": {
+    "Watering": 2,
+    "Mining": 2,
+    "Transport": 1,
+    "Farming": 1
+  },
+  "LazyCatfish_Gold": {
+    "Watering": 2,
+    "Mining": 2,
+    "Transport": 1,
+    "Farming": 4
+  },
+  "LazyDragon": {
+    "Watering": 3,
+    "Transport": 3
+  },
+  "LazyDragon_Electric": {
+    "Electricity": 4,
+    "Transport": 3
+  },
+  "LeafMomonga": {
+    "Planting": 1,
+    "Gathering": 1,
+    "Transport": 1
+  },
+  "LeafPrincess": {
+    "Planting": 3,
+    "Handiwork": 3,
+    "Gathering": 2,
+    "Medicine": 3
+  },
+  "LegendDeer": {
+    "Gathering": 7,
+    "Lumbering": 7
+  },
+  "LilyQueen": {
+    "Planting": 7,
+    "Handiwork": 5,
+    "Gathering": 6,
+    "Medicine": 5
+  },
+  "LilyQueen_Dark": {
+    "Handiwork": 5,
+    "Gathering": 6,
+    "Medicine": 7
+  },
+  "LittleBriarRose": {
+    "Planting": 2,
+    "Handiwork": 2,
+    "Gathering": 2,
+    "Medicine": 2,
+    "Transport": 1
+  },
+  "LizardMan": {
+    "Handiwork": 2,
+    "Gathering": 1,
+    "Transport": 1
+  },
+  "LizardMan_Fire": {
+    "Kindling": 2,
+    "Handiwork": 2,
+    "Gathering": 1,
+    "Transport": 1
+  },
+  "LongCat": {
+    "Gathering": 2
+  },
+  "LotusDragon": {
+    "Watering": 5,
+    "Planting": 7
+  },
+  "Manticore": {
+    "Kindling": 5,
+    "Lumbering": 3
+  },
+  "Manticore_Dark": {
+    "Kindling": 5,
+    "Lumbering": 3
+  },
+  "MimicDog": {
+    "Gathering": 1,
+    "Transport": 2
+  },
+  "Monkey": {
+    "Planting": 1,
+    "Handiwork": 1,
+    "Gathering": 1,
+    "Lumbering": 1,
+    "Transport": 1
+  },
+  "Monkey_Fire": {
+    "Kindling": 1,
+    "Handiwork": 1,
+    "Lumbering": 1,
+    "Transport": 1
+  },
+  "MonochromeQueen": {
+    "Handiwork": 8,
+    "Gathering": 4,
+    "Transport": 2
+  },
+  "MoonChild": {
+    "Handiwork": 6,
+    "Medicine": 6,
+    "Transport": 1
+  },
+  "MoonQueen": {
+    "Handiwork": 7,
+    "Medicine": 6,
+    "Transport": 3
+  },
+  "MopBaby": {
+    "Gathering": 1,
+    "Cooling": 1
+  },
+  "MopKing": {
+    "Gathering": 2,
+    "Cooling": 3
+  },
+  "Mothman": {
+    "Planting": 6,
+    "Handiwork": 6,
+    "Gathering": 4,
+    "Medicine": 8,
+    "Transport": 2
+  },
+  "MummyPal": {
+    "Handiwork": 5,
+    "Medicine": 4,
+    "Transport": 2
+  },
+  "MushroomDragon": {
+    "Planting": 3,
+    "Handiwork": 2,
+    "Gathering": 3,
+    "Lumbering": 2,
+    "Farming": 3
+  },
+  "MushroomDragon_Dark": {
+    "Planting": 3,
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Lumbering": 2
+  },
+  "MushroomLady": {
+    "Planting": 6,
+    "Handiwork": 4,
+    "Gathering": 4,
+    "Medicine": 6
+  },
+  "Mutant": {
+    "Handiwork": 4,
+    "Gathering": 2,
+    "Transport": 2
+  },
+  "MysteryMask": {
+    "Gathering": 5
+  },
+  "NaughtyCat": {
+    "Gathering": 3
+  },
+  "NegativeKoala": {
+    "Handiwork": 1,
+    "Mining": 1,
+    "Transport": 1,
+    "Farming": 1
+  },
+  "NegativeOctopus": {
+    "Watering": 1,
+    "Gathering": 1,
+    "Transport": 2
+  },
+  "NegativeOctopus_Neutral": {
+    "Watering": 1,
+    "Gathering": 1,
+    "Transport": 2
+  },
+  "NightBlueHorse": {
+    "Gathering": 5
+  },
+  "NightBlueHorse_Neutral": {
+    "Gathering": 7
+  },
+  "NightFox": {
+    "Gathering": 1
+  },
+  "NightLady": {
+    "Handiwork": 5,
+    "Medicine": 5,
+    "Transport": 4
+  },
+  "NightLady_Dark": {
+    "Handiwork": 6,
+    "Medicine": 7,
+    "Transport": 4
+  },
+  "OctopusGirl": {
+    "Watering": 2,
+    "Handiwork": 2,
+    "Transport": 2
+  },
+  "OctopusGirl_Neutral": {
+    "Watering": 2,
+    "Handiwork": 2,
+    "Transport": 2
+  },
+  "OniGhostGirl": {
+    "Handiwork": 3,
+    "Medicine": 4,
+    "Transport": 2
+  },
+  "PandaGirl": {
+    "Planting": 3,
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Transport": 2
+  },
+  "Penguin": {
+    "Watering": 1,
+    "Handiwork": 1,
+    "Cooling": 1,
+    "Transport": 1
+  },
+  "Penguin_Electric": {
+    "Watering": 1,
+    "Electricity": 2,
+    "Handiwork": 1,
+    "Transport": 1
+  },
+  "PinkCat": {
+    "Handiwork": 1,
+    "Gathering": 1,
+    "Mining": 1,
+    "Transport": 1
+  },
+  "PinkLizard": {
+    "Handiwork": 3,
+    "Mining": 2,
+    "Medicine": 3,
+    "Transport": 2
+  },
+  "PinkRabbit": {
+    "Handiwork": 1,
+    "Gathering": 1,
+    "Transport": 1
+  },
+  "PinkRabbit_Grass": {
+    "Planting": 2,
+    "Handiwork": 2,
+    "Gathering": 2,
+    "Transport": 1
+  },
+  "PlantSlime": {
+    "Planting": 1
+  },
+  "PlantSlime_Flower": {
+    "Planting": 1
+  },
+  "Plesiosaur": {
+    "Planting": 5,
+    "Gathering": 5,
+    "Mining": 3
+  },
+  "PoseidonOrca": {
+    "Watering": 7
+  },
+  "PurpleSpider": {
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Medicine": 2,
+    "Transport": 2
+  },
+  "QueenBee": {
+    "Planting": 4,
+    "Handiwork": 4,
+    "Gathering": 4,
+    "Lumbering": 3,
+    "Medicine": 4
+  },
+  "RaijinDaughter": {
+    "Electricity": 3,
+    "Handiwork": 2,
+    "Transport": 2
+  },
+  "RaijinDaughter_Water": {
+    "Electricity": 1,
+    "Handiwork": 1,
+    "Medicine": 1,
+    "Transport": 2
+  },
+  "RedArmorBird": {
+    "Kindling": 4,
+    "Transport": 5
+  },
+  "RedFlowerBird": {
+    "Planting": 5,
+    "Gathering": 5
+  },
+  "RobinHood": {
+    "Planting": 2,
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Lumbering": 2,
+    "Medicine": 1,
+    "Transport": 2
+  },
+  "RobinHood_Ground": {
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Lumbering": 2,
+    "Medicine": 2,
+    "Transport": 2
+  },
+  "RockBeast": {
+    "Mining": 5
+  },
+  "RockBeast_Ice": {
+    "Mining": 5,
+    "Cooling": 6
+  },
+  "Ronin": {
+    "Kindling": 2,
+    "Handiwork": 2,
+    "Gathering": 1,
+    "Lumbering": 3,
+    "Transport": 2
+  },
+  "Ronin_Dark": {
+    "Kindling": 2,
+    "Handiwork": 2,
+    "Gathering": 1,
+    "Lumbering": 5,
+    "Transport": 2
+  },
+  "SaintCentaur": {
+    "Lumbering": 6,
+    "Mining": 6
+  },
+  "SakuraSaurus": {
+    "Planting": 5
+  },
+  "SakuraSaurus_Water": {
+    "Watering": 5
+  },
+  "SamuraiDog": {
+    "Gathering": 1,
+    "Lumbering": 1,
+    "Transport": 1
+  },
+  "ScorpionMan": {
+    "Gathering": 2,
+    "Lumbering": 4,
+    "Medicine": 2
+  },
+  "ScorpionMan_Electric": {
+    "Electricity": 3,
+    "Gathering": 2,
+    "Lumbering": 4,
+    "Medicine": 2
+  },
+  "Sekhmet": {
+    "Handiwork": 6,
+    "Mining": 3,
+    "Transport": 2
+  },
+  "Serpent": {
+    "Watering": 3,
+    "Farming": 2
+  },
+  "Serpent_Ground": {
+    "Gathering": 3
+  },
+  "SharkKid": {
+    "Watering": 2,
+    "Handiwork": 2,
+    "Transport": 1
+  },
+  "SharkKid_Fire": {
+    "Kindling": 2,
+    "Handiwork": 2,
+    "Transport": 1
+  },
+  "SheepBall": {
+    "Handiwork": 1,
+    "Transport": 1,
+    "Farming": 1
+  },
+  "SifuDog": {
+    "Handiwork": 4,
+    "Gathering": 3,
+    "Lumbering": 3,
+    "Medicine": 2,
+    "Transport": 3
+  },
+  "SkyDragon": {
+    "Handiwork": 2,
+    "Gathering": 3,
+    "Mining": 4,
+    "Transport": 5
+  },
+  "SkyDragon_Grass": {
+    "Planting": 5,
+    "Handiwork": 2,
+    "Gathering": 4,
+    "Mining": 3,
+    "Transport": 4
+  },
+  "SleeveRabbit": {
+    "Handiwork": 6,
+    "Gathering": 5
+  },
+  "SmallArmadillo": {
+    "Mining": 1
+  },
+  "SmallYeti": {
+    "Handiwork": 2,
+    "Mining": 3,
+    "Cooling": 3,
+    "Transport": 2
+  },
+  "SnakeGirl": {
+    "Handiwork": 6,
+    "Gathering": 6,
+    "Medicine": 5,
+    "Transport": 2
+  },
+  "SnowPeafowl": {
+    "Gathering": 2,
+    "Cooling": 4
+  },
+  "SnowTigerBeastman": {
+    "Lumbering": 6,
+    "Mining": 5,
+    "Cooling": 8
+  },
+  "SoldierBee": {
+    "Planting": 2,
+    "Handiwork": 2,
+    "Gathering": 3,
+    "Lumbering": 2,
+    "Medicine": 2,
+    "Transport": 2,
+    "Farming": 3
+  },
+  "StuffedShark": {
+    "Watering": 2,
+    "Transport": 1
+  },
+  "StuffedShark_Fire": {
+    "Kindling": 2,
+    "Watering": 2,
+    "Transport": 1
+  },
+  "SumoDog": {
+    "Mining": 4,
+    "Transport": 3
+  },
+  "Suzaku": {
+    "Kindling": 5
+  },
+  "Suzaku_Water": {
+    "Watering": 6
+  },
+  "SweetsSheep": {
+    "Farming": 1
+  },
+  "SweetsSheep_Ground": {
+    "Farming": 1
+  },
+  "SwordCutlassfish": {
+    "Watering": 4,
+    "Gathering": 1,
+    "Lumbering": 4
+  },
+  "SwordCutlassfish_Fire": {
+    "Kindling": 3,
+    "Watering": 2,
+    "Gathering": 2,
+    "Lumbering": 3
+  },
+  "TentacleTurtle": {
+    "Watering": 2,
+    "Mining": 1,
+    "Transport": 1
+  },
+  "TentacleTurtle_Ground": {
+    "Watering": 2,
+    "Mining": 3,
+    "Transport": 1
+  },
+  "ThiefBird": {
+    "Gathering": 5,
+    "Transport": 5
+  },
+  "ThunderBird": {
+    "Electricity": 4,
+    "Gathering": 2,
+    "Transport": 5
+  },
+  "ThunderBird_Ice": {
+    "Gathering": 2,
+    "Cooling": 5,
+    "Transport": 5
+  },
+  "ThunderDog": {
+    "Electricity": 4
+  },
+  "ThunderDog_Ice": {
+    "Cooling": 3
+  },
+  "ThunderDragonMan": {
+    "Electricity": 8,
+    "Handiwork": 3,
+    "Transport": 4
+  },
+  "ThunderFluffyBird": {
+    "Electricity": 6,
+    "Gathering": 3,
+    "Transport": 3
+  },
+  "TropicalOstrich": {
+    "Planting": 4,
+    "Gathering": 4,
+    "Mining": 5
+  },
+  "Umihebi": {
+    "Watering": 7
+  },
+  "Umihebi_Fire": {
+    "Kindling": 7
+  },
+  "VenusFlytrap": {
+    "Planting": 6,
+    "Handiwork": 4,
+    "Gathering": 4,
+    "Transport": 2
+  },
+  "VioletFairy": {
+    "Planting": 3,
+    "Handiwork": 3,
+    "Gathering": 3,
+    "Medicine": 3,
+    "Transport": 2,
+    "Farming": 2
+  },
+  "VolcanicMonster": {
+    "Kindling": 5,
+    "Mining": 5
+  },
+  "VolcanicMonster_Ice": {
+    "Mining": 5,
+    "Cooling": 5
+  },
+  "VolcanoDragon": {
+    "Kindling": 5,
+    "Mining": 5
+  },
+  "VolcanoDragon_Ice": {
+    "Mining": 5,
+    "Cooling": 5
+  },
+  "WeaselDragon": {
+    "Gathering": 1,
+    "Cooling": 2
+  },
+  "WeaselDragon_Fire": {
+    "Kindling": 4,
+    "Gathering": 3
+  },
+  "Werewolf": {
+    "Handiwork": 2
+  },
+  "Werewolf_Ice": {
+    "Handiwork": 4,
+    "Cooling": 4
+  },
+  "WhiteAlienDragon": {
+    "Mining": 4
+  },
+  "WhiteDeer": {
+    "Gathering": 4,
+    "Lumbering": 7
+  },
+  "WhiteDeer_Dark": {
+    "Gathering": 4,
+    "Lumbering": 8
+  },
+  "WhiteMoth": {
+    "Medicine": 3,
+    "Cooling": 3,
+    "Farming": 3
+  },
+  "WhiteMoth_Neutral": {
+    "Medicine": 3,
+    "Farming": 4
+  },
+  "WhiteShieldDragon": {
+    "Lumbering": 6
+  },
+  "WhiteTiger": {
+    "Handiwork": 3,
+    "Lumbering": 4,
+    "Cooling": 4,
+    "Transport": 4
+  },
+  "WhiteTiger_Ground": {
+    "Handiwork": 2,
+    "Lumbering": 6,
+    "Mining": 5,
+    "Transport": 4
+  },
+  "WindChimes": {
+    "Handiwork": 1,
+    "Gathering": 1,
+    "Transport": 2
+  },
+  "WindChimes_Ice": {
+    "Handiwork": 3,
+    "Gathering": 2,
+    "Cooling": 2,
+    "Transport": 3
+  },
+  "WingGolem": {
+    "Gathering": 4,
+    "Mining": 7,
+    "Transport": 7
+  },
+  "WingGolem_Fire": {
+    "Kindling": 5,
+    "Mining": 7,
+    "Transport": 7
+  },
+  "WizardOwl": {
+    "Gathering": 1
+  },
+  "WoolFox": {
+    "Gathering": 1,
+    "Farming": 2
+  },
+  "YakushimaBoss001": {
+    "Transport": 4
+  },
+  "YakushimaBoss001_Small": {
+    "Transport": 1
+  },
+  "YakushimaMonster001": {
+    "Transport": 1
+  },
+  "YakushimaMonster001_Blue": {
+    "Transport": 1
+  },
+  "YakushimaMonster001_Pink": {
+    "Transport": 1
+  },
+  "YakushimaMonster001_Purple": {
+    "Transport": 1
+  },
+  "YakushimaMonster001_Rainbow": {
+    "Transport": 1
+  },
+  "YakushimaMonster001_Red": {
+    "Transport": 1
+  },
+  "YakushimaMonster002": {
+    "Lumbering": 1
+  },
+  "YakushimaMonster003": {
+    "Gathering": 1
+  },
+  "YakushimaMonster003_Purple": {
+    "Gathering": 1
+  },
+  "Yeti": {
+    "Handiwork": 3,
+    "Lumbering": 5,
+    "Cooling": 5,
+    "Transport": 6
+  },
+  "Yeti_Grass": {
+    "Planting": 3,
+    "Handiwork": 3,
+    "Lumbering": 5,
+    "Transport": 6
+  }
+}

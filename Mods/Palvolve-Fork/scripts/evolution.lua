@@ -791,10 +791,14 @@ end
 -- the individual param's same-named enum->int getter - ran CLEAN and
 -- returned EMPTY on 933 (both routes, both BOSS_ and base row ids; the
 -- techcensus count-only marshal family), and the OnRep nudge is convicted
--- of worse (see the stage-3 tombstone below). The pending species source is
--- a GENERATED static table, saddle-tech style: zero runtime reads. The
--- write machinery below is reviewed and kept; it re-arms the moment a
--- source fills `target`.
+-- of worse (see the stage-3 tombstone below).
+--
+-- v1.8.4: the species source is worksuit_static.lua - a GENERATED
+-- full-roster table (tools/gen-worksuit.js, saddle-tech style: zero
+-- runtime reads; regenerate only when the game adds species). With the
+-- 13-slot-dense census verdict, pass-1 rank rewrites alone fully retarget
+-- a pal - the growth pass exists only as a fallback for a build where the
+-- array turns out sparse.
 --
 -- CRASH #7's actual killer was neither probe directly: the reveal
 -- finisher's one-shot LoopAsync had no fired-latch, and v1.8.2's ~100ms
@@ -831,6 +835,26 @@ local SUIT_LABELS = {
     [9] = "Oil", [10] = "Medicine", [11] = "Cooling", [12] = "Transport",
     [13] = "Farming",
 }
+local SUIT_ORDINALS = {}  -- display name -> ordinal, the reverse map
+for i = 1, 13 do SUIT_ORDINALS[SUIT_LABELS[i]] = i end
+-- The GENERATED species->ranks table (tools/gen-worksuit.js; the
+-- saddle-tech pattern - zero runtime reads). Lazy-required so a missing or
+-- broken file degrades to the honest no-source line at the first evolve,
+-- never to an init failure; the miss is logged exactly once.
+local worksuitStaticTried, worksuitStaticTbl = false, nil
+local function worksuitStatic()
+    if not worksuitStaticTried then
+        worksuitStaticTried = true
+        local ok, t = pcall(require, "worksuit_static")
+        if ok and type(t) == "table" then
+            worksuitStaticTbl = t
+        else
+            Log("[worksuit] static rank table missing or unreadable - "
+                .. "in-session refresh has no source")
+        end
+    end
+    return worksuitStaticTbl
+end
 -- both save-parameter copies, in write order (the fork mirrors every write)
 local SUIT_COPIES = { "SaveParameter", "SaveParameterMirror" }
 local worksuitProven = false      -- latched ONLY by a real observed delta
@@ -1031,32 +1055,68 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         -- player controller) is alive; the despawned-actor sites do not call
         -- this function at all (an internal actor deref inside a stub body
         -- would be a pcall-transparent native fault).
-        local target, targetN = {}, 0
-        local noWhy = "no species rank source on this build yet"
-        -- ---- stage 1, RETIRED on this build (crash #7 session, 2026-07-30):
-        -- the species-rank source was UPalDatabaseCharacterParameter:
-        -- GetWorkSuitabilityRank(FName, TMap-out). Live verdict: the call
-        -- runs CLEAN and returns EMPTY - both the out-param table and the
-        -- return value, for both BOSS_FairyDragon_Water and FairyDragon_Water
-        -- (crumb-bracketed, "ok" closers, zero entries) - the same count-only
-        -- /empty marshal family as the retired tech census. Eight unproven
-        -- marshal executions per evolve bought nothing; the route is gone.
-        -- The replacement source is a GENERATED static species->ranks table
-        -- (the saddle-tech pattern: no runtime reads at all) - until it
-        -- ships, target stays empty and the honest line below names it.
+        local target, targetN, sourced = {}, 0, false
+        local noWhy = "no species rank source"
+        -- ---- stage 1: species truth from the GENERATED static table.
+        -- Runtime routes stay RETIRED on this build (crash #7 session,
+        -- 2026-07-30): the DB's TMap-out GetWorkSuitabilityRank ran CLEAN
+        -- and returned EMPTY - both routes, both BOSS_ and base row ids
+        -- (crumb-bracketed, "ok" closers, zero entries; the techcensus
+        -- count-only marshal family). Alphas share the base form's ranks,
+        -- so the lookup strips the BOSS_ prefix. PRESENCE in the table is
+        -- what authorizes the write - a sourced-but-empty row (KingWhale
+        -- has zero suitabilities) legitimately zeroes every stale rank,
+        -- while an absent species must not be touched at all.
+        if censusOk and cid then
+            local tbl = worksuitStatic()
+            if not tbl then
+                noWhy = "static rank table unavailable"
+            else
+                local key = (cid:sub(1, #BOSS_PREFIX) == BOSS_PREFIX)
+                    and cid:sub(#BOSS_PREFIX + 1) or cid
+                local row = tbl[key]
+                if row then
+                    sourced = true
+                    pcall(function()
+                        for name, rank in pairs(row) do
+                            local ord, r = SUIT_ORDINALS[name], tonumber(rank)
+                            if ord and r and r > 0 and target[ord] == nil then
+                                target[ord] = math.floor(r)
+                                targetN = targetN + 1
+                            end
+                        end
+                    end)
+                else
+                    -- the id is IN the line so a non-dev user can report
+                    -- exactly which species the table lacks
+                    noWhy = "species not in the static rank table: " .. key
+                end
+            end
+        end
         if not censusOk then
             noWhy = "craftspeeds census unreadable"
         elseif not cid then
             noWhy = "character id unreadable"
-        elseif Config.devMode and targetN == 0 then
-            Log("[worksuit] " .. noWhy .. " - skipping write")
+        elseif not sourced then
+            if Config.devMode then
+                Log("[worksuit] " .. noWhy .. " - skipping write")
+            end
+        elseif Config.devMode then
+            local list = {}
+            for s = 1, 13 do
+                if target[s] then
+                    list[#list + 1] = string.format("%s:%g", SUIT_LABELS[s], target[s])
+                end
+            end
+            Log(string.format("[worksuit] species ranks for %s (static): %s", cid,
+                targetN > 0 and table.concat(list, ", ") or "(none - zero-suit species)"))
         end
 
         -- ---- stage 2: the write. Both copies, in place, existing rows
         -- first; growth (a work style the array has no row for) is a second
         -- pass because appending to a TArray from Lua is unproven.
         local growthFailed = false
-        if targetN > 0 then
+        if sourced then
             worksuitCrumb("entering craftspeeds write")
             pcall(function()
                 for _, copyName in ipairs(SUIT_COPIES) do
@@ -1128,7 +1188,7 @@ local function refreshWorkSuitability(param, playerCtx, actor)
             -- rank that moved on its own (engine re-derive between the two
             -- reads) must neither latch the proof nor name a mechanism that
             -- never executed - misattributed receipts poison the forensics
-            if targetN == 0 then
+            if not sourced then
                 if Config.devMode or not worksuitQuietNoted then
                     worksuitQuietNoted = true
                     Log("[worksuit] ranks changed without a rebuild write "
@@ -1171,9 +1231,9 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         -- evolution must not suppress a later genuine proof line)
         if Config.devMode or not worksuitQuietNoted then
             worksuitQuietNoted = true
-            Log((targetN > 0)
-                and ("[worksuit] rebuild ran but ranks unchanged - new work styles "
-                    .. "apply after a save & reload")
+            Log(sourced
+                and ("[worksuit] rebuild ran, no rank changed - already correct "
+                    .. "(shared ranks or a prior refresh)")
                 or ("[worksuit] rebuild not attempted (" .. noWhy .. ") - new work "
                     .. "styles apply after a save & reload"))
         end

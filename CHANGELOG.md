@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.4] - 2026-07-30 (community build, with the author's permission)
+
+### Added
+
+- Evolved and adapted pals now genuinely gain their new form's work suitabilities in the same session - the promise 1.8.1 made and could not keep. The missing piece was a rank source the game refuses to provide at runtime (every readable route came back empty or crash-convicted on this build), so the ranks now ship with the mod: a generated table of every obtainable species' vanilla work suitabilities - 299 of them, current through the latest content - (`scripts/worksuit_static.lua`, built by `tools/gen-worksuit.js` from datamined game data, exactly the saddle-tech approach; the only roster ids without rows are quest/tower/rig NPC variants no evolution map can produce). At the moment an evolution's new body is confirmed, the mod rewrites the cached rank array in place from that table - the census proved the array is dense, so this is pure rank rewrites, no risky array growth - and verifies by reading all thirteen ranks back: an Elphidran that adapts into an Elphidran Aqua starts Watering immediately, and the receipt says so ("refreshed via craftspeeds rebuild: Watering 0->4"). Alpha pals share their base form's ranks; condensation stars and rank-up books sit on top exactly as before, untouched. A species missing from the table degrades to the old behavior (new styles at save & reload) with an honest line naming it; the table only needs regenerating when the game itself adds new pals - your evolution map can change freely.
+
 ## [1.8.3] - 2026-07-30 (community build, with the author's permission)
 
 ### Fixed
