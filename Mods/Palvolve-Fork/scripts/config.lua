@@ -58,7 +58,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.7.7",
+    modVersion = "1.8.0",
 
     -- Saddle-tech census: RETIRED on build 100933 - the runtime read route
     -- was convicted of two CTDs by crumb forensics (see techcensus.lua for

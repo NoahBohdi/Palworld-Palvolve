@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.0] - 2026-07-29 (community build, with the author's permission)
+
+### Added
+
+- **Saddle-tech sync**: every saddle and Pal Gear technology now appears in the Technology tree at the level its species first becomes reachable under your evolution map - the level the evolution or adaptation begins. Strict both ways (a late vanilla saddle drops to your map's level; an early one rises to it) and element variants included: Chillet Ignis at 30, Elphidran Aqua at 30, Vanwyrm at 32, Braloha at 33, all 73 of your map's gear-bearing species. Ships as a generated data-half override (`raw/palvolve_saddletech.jsonc`), so it applies to existing saves the moment it is installed - already-unlocked techs stay unlocked, and the catch requirement is untouched (evolving into a species still counts as catching it via the native companion). Regenerate after editing your map with `node tools/gen-saddletech.js` and reinstall the data half. Species whose gear tech could not be confirmed to exist are deliberately left at vanilla levels and listed by the generator; sixteen deep-endgame saddles inherit map levels above 60 - exactly as aspirational as the evolutions they mirror.
+
 ## [1.7.7] - 2026-07-29 (community build, with the author's permission)
 
 ### Fixed
