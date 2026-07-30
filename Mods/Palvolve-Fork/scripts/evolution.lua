@@ -1273,6 +1273,91 @@ local function refreshWorkSuitability(param, playerCtx, actor)
             if av == base + (addRank[s2] or 0) then return true end
             return (addRank[s2] or 0) > 0 and av == base
         end
+
+        -- ---- stage 2b (v1.8.6, the DISCRIMINATOR): the 02:13 receipt was a
+        -- contradiction - writeRank CONFIRMED (both halves, same handle) yet
+        -- the getter and the panel read old ranks. Exactly one of three
+        -- worlds is true, and a FRESH property access tells them apart:
+        --   H1 the arr handle was a DETACHED COPY (the :get() law one level
+        --      up) -> fresh census reads OLD -> try the whole-array
+        --      write-back, the one deeper lever left;
+        --   H2 the write persists but the getter reads a native cache ->
+        --      fresh census reads NEW, getter stays old;
+        --   H3 the engine clobbers the array post-reveal -> fresh census
+        --      NEW now, OLD at the +1s recheck below.
+        if sourced then
+            local function freshDump()
+                local fn, fd = nil, nil
+                pcall(function()
+                    fn, fd = censusSuitArray(param.SaveParameter.CraftSpeeds)
+                end)
+                return fn, fd
+            end
+            local fn, fd = freshDump()
+            if Config.devMode then
+                Log(string.format("[worksuit] post-write fresh census (%s): %s",
+                    fn and string.format("%d", fn) or "?", fd or "?"))
+            end
+            -- fresh handle disagrees with the confirmed writes = H1: attempt
+            -- ONE whole-array write-back (table -> TArray property SET;
+            -- unproven marshal - the growth append proved the ELEMENT form)
+            local freshWrong = false
+            if fn and fn > 0 then
+                pcall(function()
+                    local a2 = param.SaveParameter.CraftSpeeds
+                    for i = 1, fn do
+                        local s2, r2 = rowPair(arrAt(a2, i))
+                        -- unreadable is never evidence: the unproven marshal
+                        -- must not fire on an unmeasured rank (fix-verify)
+                        if s2 >= 1 and s2 <= 13 and r2 ~= -1
+                            and r2 ~= (target[s2] or 0) then
+                            freshWrong = true
+                        end
+                    end
+                end)
+            end
+            if freshWrong then
+                local rows = {}
+                for s2 = 1, 13 do
+                    rows[#rows + 1] = { WorkSuitability = s2, Rank = target[s2] or 0 }
+                end
+                worksuitCrumb("entering whole-array write-back")
+                local okWhole = pcall(function()
+                    param.SaveParameter.CraftSpeeds = rows
+                end)
+                worksuitCrumb("whole-array write-back "
+                    .. (okWhole and "ok" or "failed"))
+                if Config.devMode then
+                    local fn2, fd2 = freshDump()
+                    Log(string.format("[worksuit] post-write-back fresh census (%s): %s",
+                        fn2 and string.format("%d", fn2) or "?", fd2 or "?"))
+                end
+            end
+            -- +1s recheck (H3 clobber window): one-shot, latched per the
+            -- crash-#7 law, devMode only, IsValid-guarded - pure logging
+            if Config.devMode then
+                local recheckFired = false
+                LoopAsync(1000, function()
+                    if recheckFired then return true end
+                    recheckFired = true
+                    ExecuteInGameThread(function()
+                        pcall(function()
+                            if not (param and param:IsValid()) then return end
+                            local fn3, fd3 = nil, nil
+                            pcall(function()
+                                fn3, fd3 = censusSuitArray(param.SaveParameter.CraftSpeeds)
+                            end)
+                            Log(string.format("[worksuit] +1s fresh census (%s): %s"
+                                .. " | getter: %s",
+                                fn3 and string.format("%d", fn3) or "?", fd3 or "?",
+                                vecString(readSuitVector(param))))
+                        end)
+                    end)
+                    return true
+                end)
+            end
+        end
+
         local after = readSuitVector(param)
         local parts = changes(after)
         if Config.devMode then Log("[worksuit] after: " .. vecString(after)) end

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.6] - 2026-07-30 (community build, with the author's permission)
+
+### Fixed
+
+- The suitability hunt narrows to its last question. 1.8.5's receipts produced a genuine contradiction: the rank write now provably lands - re-reading the same array slot shows the new value, both fields - and yet the game's rank getter and the party panel still read the old ranks. Exactly one of three things can be true: the array handle the mod writes through is a detached copy, the getter reads a native-side cache the array doesn't feed, or the engine overwrites the array right after the evolution's reveal. This build tells them apart in one evolution: after the write it re-reads the array through a brand-new property access, attempts a whole-array write-back when that fresh read disagrees (the one deeper lever left, breadcrumb-bracketed like every unproven call), and checks once more a second later to catch an overwrite window. Every outcome is a named log line; nothing is left to interpretation. Also per its own review: an unreadable rank can never trigger the write-back - unmeasured is not evidence, in either direction.
+
 ## [1.8.5] - 2026-07-30 (community build, with the author's permission)
 
 ### Fixed
