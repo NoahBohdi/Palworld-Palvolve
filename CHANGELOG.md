@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.3] - 2026-07-30 (community build, with the author's permission)
+
+### Fixed
+
+- A crash-to-desktop on evolving, introduced by 1.8.2 and closed the same night by its own forensics. The real defect was older than 1.8.2: the evolution sequence's reveal step arms a repeating timer that was trusted to fire once because its body always finished within the 100ms reveal delay - 1.8.2's suitability work made that body slower than the delay, the timer re-fired every tick, and the reveal finale re-ran on top of itself until a fourth concurrent pass read freed memory. The timer now carries an explicit fired-once latch (matching its remote-presentation twin, which always had one), and the suitability refresh guards itself against ever being re-entered for the same pal - turned away before it touches anything. The breadcrumb file did its job on first use: it ends mid-census with every riskier step marked clean, which both located the fault and exonerated the new bridge calls of crashing. A full audit of all 27 such timers in the sequence engine found two more carrying the same latent assumption - the dissolve-to-teardown handoff (whose delay an effects prototype supplies with no lower bound, and whose double-run could refund a completed evolution) and the primed-pal telegraph - both now carry the same latch.
+- The two experimental bridge probes from 1.8.2 are retired on the evidence of that same session: the species-rank database read runs cleanly but returns nothing on this game build (the same dead-end family as the retired tech census), and the replication-handler nudge visibly re-entered the game's replication reconciliation for zero measured benefit - manually invoking replication handlers on live objects is now on the banned list. One genuinely useful census result survives: the suitability cache is a dense 13-slot array on this build, so the in-place rank rewrite alone can fully retarget an evolved pal - no risky array growth needed, ever. The rank source will return as a generated static table (the saddle-tech approach: no runtime reads at all); until then the refresh honestly reports it has no rebuild source and new work styles arrive at the next save & reload, exactly as before 1.8.1.
+
 ## [1.8.2] - 2026-07-30 (community build, with the author's permission)
 
 ### Fixed

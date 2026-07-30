@@ -778,20 +778,29 @@ end
 -- is not available as an excuse. The call is gone; nothing here asks the
 -- database to re-stamp the param object.
 --
--- v1.8.2 rebuilds the cache IN PLACE, census-first, in staged steps: census
+-- v1.8.2 rebuilt the cache IN PLACE, census-first, in staged steps: census
 -- CraftSpeeds on both copies -> read the SPECIES ranks for the new
--- CharacterID -> rewrite each existing row's Rank -> read back. The species
--- truth comes from UPalDatabaseCharacterParameter's OWN
--- GetWorkSuitabilityRank(FName RowName, TMap<EPalWorkSuitability,int32>&) -
--- a NAME-COLLISION trap: identical name to the individual param's
--- GetWorkSuitabilityRank(enum)->int32, different class, different signature,
--- and only the database one is keyed by species row name. Never call either
--- expecting the other's shape. Its TMap is an OUT-PARAM (a fresh Lua table
--- UE4SS fills - the proven LocalToViewport / CalcAdditionalWidgetPosition
--- call style), NOT a by-value container RETURN: by-value struct/TArray/TMap
--- returns are the 933-convicted native-fault class (techcensus.lua carries
--- that conviction record) and not one is called here. Out-params are merely
--- UNPROVEN on this build, which is why they get crumb brackets.
+-- CharacterID -> rewrite each existing row's Rank -> read back. CENSUS
+-- VERDICT (live, 2026-07-30): the arrays are 13-SLOT DENSE on this build
+-- (every suit present, absent ones Rank=0) - the growth pass is never
+-- needed; pass-1 rank rewrites alone fully retarget a pal.
+--
+-- v1.8.3 (crash #7, 2026-07-30) retired both bridge probes the same night:
+-- the species read - UPalDatabaseCharacterParameter's OWN
+-- GetWorkSuitabilityRank(FName RowName, TMap-out); NAME-COLLISION trap vs
+-- the individual param's same-named enum->int getter - ran CLEAN and
+-- returned EMPTY on 933 (both routes, both BOSS_ and base row ids; the
+-- techcensus count-only marshal family), and the OnRep nudge is convicted
+-- of worse (see the stage-3 tombstone below). The pending species source is
+-- a GENERATED static table, saddle-tech style: zero runtime reads. The
+-- write machinery below is reviewed and kept; it re-arms the moment a
+-- source fills `target`.
+--
+-- CRASH #7's actual killer was neither probe directly: the reveal
+-- finisher's one-shot LoopAsync had no fired-latch, and v1.8.2's ~100ms
+-- refresh outran the 100ms revealDelay - the finisher re-fired every tick
+-- until a fourth concurrent pass read freed memory. The latch is fixed at
+-- the finisher; the belt here is the 2s per-cid repeat guard.
 --
 -- STILL BANNED: SetWorkSuitabilityAddRank(suit, 0) - vanilla's rank-up write
 -- path backs onto the SAVED GotWorkSuitabilityAddRankList, and its
@@ -827,6 +836,7 @@ local SUIT_COPIES = { "SaveParameter", "SaveParameterMirror" }
 local worksuitProven = false      -- latched ONLY by a real observed delta
 local worksuitQuietNoted = false  -- the honest no-change line, once
 local worksuitErrNoted = false    -- the error line, once
+local worksuitLast = { cid = nil, at = 0 }  -- repeat-guard belt (crash #7)
 local worksuitCrumbPath = nil     -- resolved once, from the snapshot file's dir
 local worksuitCrumbHeader = false
 
@@ -938,6 +948,23 @@ local function refreshWorkSuitability(param, playerCtx, actor)
     if Config.worksuitRefresh == false then return end
     local okAll = pcall(function()
         if not (param and param:IsValid()) then return end
+        -- repeat-guard belt (crash #7), FIRST thing after the validity gate:
+        -- a repeat call must be turned away before ANY param walk, not after
+        -- the 13-read before-vector (verify catch - the belt engaged ~15
+        -- reads too late to shield the freed-param shape it exists for). The
+        -- reveal finisher carries its own fired-latch; any future pump that
+        -- re-enters here degrades to one skipped-log line.
+        local cid = nil
+        pcall(function() cid = param.SaveParameter.CharacterID:ToString() end)
+        if type(cid) ~= "string" or cid == "" then cid = nil end
+        local nowT = os.clock()
+        if cid and worksuitLast.cid == cid and (nowT - worksuitLast.at) < 2.0 then
+            if Config.devMode then
+                Log("[worksuit] repeat call for " .. cid .. " within 2s - skipped")
+            end
+            return
+        end
+        worksuitLast.cid, worksuitLast.at = cid, nowT
         local before = readSuitVector(param)
         if Config.devMode then Log("[worksuit] before: " .. vecString(before)) end
         local function changes(after)
@@ -954,9 +981,6 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         end
 
         -- ---- stage 0: census. Nothing is written that was not first read.
-        local cid = nil
-        pcall(function() cid = param.SaveParameter.CharacterID:ToString() end)
-        if type(cid) ~= "string" or cid == "" then cid = nil end
         local censusOk = false
         worksuitCrumb("entering craftspeeds census")
         local okCensus = pcall(function()
@@ -1007,115 +1031,25 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         -- player controller) is alive; the despawned-actor sites do not call
         -- this function at all (an internal actor deref inside a stub body
         -- would be a pcall-transparent native fault).
-        local target, targetN, dbSeen, readErred = {}, 0, false, false
-        local noWhy = "no live context or database unavailable"
-        if censusOk and cid then
-            pcall(function()
-                local util = palUtility()
-                local ctxObj = (playerCtx and playerCtx.pc) or actor
-                if not (util and ctxObj and ctxObj:IsValid()) then return end
-                local db = util:GetDatabaseCharacterParameter(ctxObj)
-                if not (db and db:IsValid()) then return end
-                dbSeen = true
-                local function take(k, v)
-                    local ord, rank = tonumber(k), tonumber(v)
-                    if not (ord and rank) then return end -- unparseable: skip
-                    ord, rank = math.floor(ord), math.floor(rank)
-                    if ord >= 1 and ord <= 13 and rank > 0 and target[ord] == nil then
-                        target[ord] = rank
-                        return true
-                    end
-                end
-                local function readRanks(rowName, enterTag, okTag)
-                    local out, rv, added = {}, nil, 0
-                    worksuitCrumb("entering species rank map " .. enterTag
-                        .. " for " .. rowName)
-                    -- the closer must carry the pcall verdict: a blind "ok"
-                    -- would graduate this unproven call shape on a session
-                    -- where the call never even ran (false exoneration)
-                    local okCall = pcall(function()
-                        rv = db:GetWorkSuitabilityRank(FName(rowName), out)
-                    end)
-                    worksuitCrumb("species rank map " .. okTag
-                        .. (okCall and " ok" or " failed"))
-                    if not okCall then readErred = true end
-                    -- route A: the out-param table UE4SS filled. Entries may
-                    -- arrive as plain numbers OR as param wrappers - attempt
-                    -- the :get() unwrap either way (a throw keeps the raw
-                    -- value), so a wrapper-shaped fill is not silently empty.
-                    -- A walk that THROWS is an errored read, not an empty one.
-                    local okOut = pcall(function()
-                        for k, v in pairs(out) do
-                            local kk, vv = k, v
-                            pcall(function() kk = k:get() end)
-                            pcall(function() vv = v:get() end)
-                            if take(kk, vv) then added = added + 1 end
-                        end
-                    end)
-                    if not okOut then readErred = true end
-                    -- route B: UE4SS also surfaces out-params as RETURN
-                    -- values, and a TMap arrives there as a wrapper, not a
-                    -- table - measure the RV shape, never assume it. Own
-                    -- bracket: the wrapper is already constructed, but
-                    -- walking one is not a proven read on this build.
-                    if added == 0 and rv ~= nil then
-                        if type(rv) == "table" then
-                            pcall(function()
-                                for k, v in pairs(rv) do
-                                    if take(k, v) then added = added + 1 end
-                                end
-                            end)
-                        else
-                            worksuitCrumb("entering species rank map RV walk " .. okTag)
-                            local okWalk = pcall(function()
-                                rv:ForEach(function(k, v)
-                                    local kk, vv = k, v
-                                    pcall(function() kk = k:get() end)
-                                    pcall(function() vv = v:get() end)
-                                    if take(kk, vv) then added = added + 1 end
-                                end)
-                            end)
-                            worksuitCrumb("species rank map RV walk " .. okTag
-                                .. (okWalk and " ok" or " failed"))
-                            if not okWalk then readErred = true end
-                        end
-                    end
-                    return added
-                end
-                targetN = readRanks(cid, "read (TMap out-param)", "read") or 0
-                -- an alpha's own BOSS_ row may carry no suitability block at
-                -- all; the base species row is then the truth. Assumed
-                -- all-or-nothing: a PARTIAL boss row would suppress this
-                -- retry and zero base-only suits for the session - if the
-                -- census receipts ever show one, revisit.
-                if targetN == 0 and cid:sub(1, 5) == "BOSS_" then
-                    targetN = readRanks(cid:sub(6), "retry (base id)", "retry") or 0
-                end
-            end)
-        end
+        local target, targetN = {}, 0
+        local noWhy = "no species rank source on this build yet"
+        -- ---- stage 1, RETIRED on this build (crash #7 session, 2026-07-30):
+        -- the species-rank source was UPalDatabaseCharacterParameter:
+        -- GetWorkSuitabilityRank(FName, TMap-out). Live verdict: the call
+        -- runs CLEAN and returns EMPTY - both the out-param table and the
+        -- return value, for both BOSS_FairyDragon_Water and FairyDragon_Water
+        -- (crumb-bracketed, "ok" closers, zero entries) - the same count-only
+        -- /empty marshal family as the retired tech census. Eight unproven
+        -- marshal executions per evolve bought nothing; the route is gone.
+        -- The replacement source is a GENERATED static species->ranks table
+        -- (the saddle-tech pattern: no runtime reads at all) - until it
+        -- ships, target stays empty and the honest line below names it.
         if not censusOk then
             noWhy = "craftspeeds census unreadable"
         elseif not cid then
             noWhy = "character id unreadable"
-        elseif targetN == 0 then
-            -- "the read errored" and "the read ran and found nothing" are
-            -- different forensics - never collapse them into one reason
-            if dbSeen then
-                noWhy = (readErred and "species rank map read errored for "
-                    or "species rank map empty for ") .. tostring(cid)
-            end
-            if Config.devMode and dbSeen then
-                Log("[worksuit] " .. noWhy .. " - no rebuild source, skipping write")
-            end
-        elseif Config.devMode then
-            local list = {}
-            for s = 1, 13 do
-                if target[s] then
-                    list[#list + 1] = string.format("%s:%g", SUIT_LABELS[s], target[s])
-                end
-            end
-            Log(string.format("[worksuit] species ranks for %s: %s", cid,
-                table.concat(list, ", ")))
+        elseif Config.devMode and targetN == 0 then
+            Log("[worksuit] " .. noWhy .. " - skipping write")
         end
 
         -- ---- stage 2: the write. Both copies, in place, existing rows
@@ -1220,35 +1154,15 @@ local function refreshWorkSuitability(param, playerCtx, actor)
             return
         end
 
-        -- ---- stage 3: last-resort re-derive/repaint nudge, reached only
-        -- when the write moved nothing (whether or not it ran). Unproven, so
-        -- bracketed; the IsValid re-check sits BEFORE the bracket opens.
-        if param:IsValid() then
-            worksuitCrumb("entering OnRep_SaveParameter nudge")
-            local okRep = pcall(function() param:OnRep_SaveParameter() end)
-            worksuitCrumb(okRep and "OnRep nudge ok" or "OnRep nudge failed")
-            after = readSuitVector(param)
-            parts = changes(after)
-            if Config.devMode then Log("[worksuit] after nudge: " .. vecString(after)) end
-            if #parts > 0 then
-                -- same attribution rule as above: an errored nudge cannot
-                -- claim a delta it did not cause
-                if not okRep then
-                    if Config.devMode or not worksuitQuietNoted then
-                        worksuitQuietNoted = true
-                        Log("[worksuit] ranks changed without a rebuild write "
-                            .. "(engine re-derive?): " .. table.concat(parts, ", "))
-                    end
-                    return
-                end
-                if Config.devMode or not worksuitProven then
-                    worksuitProven = true
-                    Log("[worksuit] refreshed via OnRep re-derive: "
-                        .. table.concat(parts, ", "))
-                end
-                return
-            end
-        end
+        -- ---- stage 3 (OnRep_SaveParameter nudge), RETIRED (crash #7
+        -- session, 2026-07-30): three live fires ran "ok", moved zero ranks,
+        -- and visibly reconciled SaveParameterMirror from SaveParameter
+        -- (census fingerprint: mirror 0 rows -> 13 between iterations) -
+        -- i.e. manually invoking an OnRep handler re-enters native
+        -- replication reconciliation on a live gameplay object mid-frame,
+        -- for no measured benefit. Never call OnRep handlers manually on
+        -- live objects; if a repaint nudge is ever needed again it must be
+        -- a purpose-built notify, not replication machinery.
 
         -- no observable change: say so once (devMode: every time), naming
         -- WHICH kind of nothing happened - "the rebuild ran and moved nothing"
@@ -2287,8 +2201,21 @@ local function performEvolution(p)
                 -- one-shot LoopAsync instead of ExecuteWithDelay: the delay
                 -- API's transient callback refs get freed by UE4SS's callback
                 -- GC under load ("Ref was not function"), killing every
-                -- deferred callback of the mod at once
+                -- deferred callback of the mod at once.
+                -- LAW (crash #7, 2026-07-30): a "one-shot" LoopAsync is one-
+                -- shot ONLY with an explicit fired-latch. `return true` alone
+                -- silently depends on the body finishing inside the interval:
+                -- v1.8.2's slower refresh pushed this body past the 100ms
+                -- revealDelay and the loop re-fired the whole finisher every
+                -- tick (seq.done stays false on the keepsFrozenUntilDone
+                -- path until the FX prototype completes) - quadruple-running
+                -- reveal FX until a census read hit freed memory. The remote
+                -- reveal twin always carried this latch (its `rd`); every
+                -- one-shot gets one now.
+                local revealFired = false
                 LoopAsync(fx.revealDelayMs(), function()
+                    if revealFired then return true end
+                    revealFired = true
                     ExecuteInGameThread(function()
                         if seq.done then return end
                         -- refetch: the reference may change after the spawn
@@ -2514,8 +2441,14 @@ local function performEvolution(p)
     end)
     -- one-shot LoopAsync instead of ExecuteWithDelay: the delay API's
     -- transient callback refs get freed by UE4SS's callback GC under load
-    -- ("Ref was not function"), killing every deferred callback of the mod
+    -- ("Ref was not function"), killing every deferred callback of the mod.
+    -- Fired-latch per the crash-#7 law: dissolveMs is FX-supplied with no
+    -- floor, and a re-fire here would start a second concurrent teardown
+    -- chain - worst case a committed evolution refunded by its own twin.
+    local teardownFired = false
     LoopAsync(dissolveMs, function()
+        if teardownFired then return true end
+        teardownFired = true
         ExecuteInGameThread(function()
             -- from here the despawn is OURS - the withdraw watch must stop
             -- reading absence as a player recall (same-thread, race-free)
@@ -3912,7 +3845,12 @@ local function primedEvolve(mgr, handle, actor, param, pair, isAlpha, level, key
         pair.from, level, pair.to))
 
     local telegraphMs = math.floor(math.max(400, tonumber(cfg.telegraphMs) or 1800))
+    -- fired-latch per the crash-#7 law: `done` only lands at finishWild, so
+    -- without the latch a re-fire mid-chain would double-despawn the wild
+    local telegraphFired = false
     LoopAsync(telegraphMs, function()
+        if telegraphFired then return true end
+        telegraphFired = true
         ExecuteInGameThread(function()
             if done then return end
             -- the stage body is pcall-shielded: an unexpected engine error
