@@ -136,4 +136,10 @@ if okCfg and cfg.devMode then
     if not okProbes then
         Log("probes failed to load: " .. tostring(errProbes))
     end
+    -- Saddle-tech census (v1.7.5): read-only one-shot dump feeding the
+    -- saddle-sync generator; devMode-gated like the probes
+    local okTech, errTech = pcall(function() require("techcensus").init() end)
+    if not okTech then
+        Log("techcensus failed to load/init: " .. tostring(errTech))
+    end
 end

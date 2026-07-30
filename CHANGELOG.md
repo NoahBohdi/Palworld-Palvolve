@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.5] - 2026-07-29 (community build, with the author's permission)
+
+### Added
+
+- Groundwork for saddle-tech sync (planned: each rideable species' saddle appears in the Technology tree at the level your evolution map first makes the species reachable - strict both-ways sync, element variants included). This build ships the census half: in `devMode`, once per session, the recipe-unlock technology table is dumped - every tech row's key, level requirement, tier, cost and linked recipes - to `Saved\Palvolve\saddletech_dump.tsv`, read-only and hook-free, about thirty seconds after the world loads. That file is the input for the generator that will write the actual level overrides into the mod's data half. One log line reports the row count; a build where the table cannot be read says so instead of staying silent.
+
 ## [1.7.4] - 2026-07-29 (community build, with the author's permission)
 
 ### Fixed
