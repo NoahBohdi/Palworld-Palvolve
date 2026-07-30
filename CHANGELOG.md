@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.7] - 2026-07-30 (community build, with the author's permission)
+
+### Added
+
+- New evolution condition for custom trees: `hpBelow:<n>` - met while the pal's current HP is at most n percent of its maximum (1-99). It is the vocabulary's first at-MOST threshold (every other numeric reads at-least), built for death's-door evolutions: a free pair gated on `"hpBelow:1"` fires the moment a pal that should have died comes out of the fight alive. Negation follows the house rule - `"!hpBelow:25"` means HP above 25% - and an unreadable HP never satisfies either polarity. Named in the menus like every condition ("HP at most 1%", English for now with the standard fallback), validated by the same sanitizer as the other numeric thresholds.
+
 ## [1.8.6] - 2026-07-30 (community build, with the author's permission)
 
 ### Fixed

@@ -447,6 +447,7 @@ end
 local NUMERIC_PARAM_BOUNDS = {
     playerLevel = { min = 1, max = 80 },
     trustRank = { min = 1, max = 10 },
+    hpBelow = { min = 1, max = 99 },
     ivTotal = { min = 1, max = 400 },
     ivEach = { min = 1, max = 100 },
     ivHP = { min = 1, max = 100 },
@@ -477,6 +478,18 @@ PARAM_EVAL.trustRank = function(ctx, value)
     local rank = nil
     pcall(function() rank = ctx.param:GetFriendshipRank() end)
     return (tonumber(rank) or 0) >= need
+end
+
+-- "hpBelow:<n>": current HP is at most n percent of max - the near-death
+-- gate. Unlike every other numeric (at-LEAST thresholds) this one reads
+-- at-MOST; "!" still just inverts the clean boolean (HP above n%). A free
+-- pair gated on hpBelow:1 auto-fires the moment a pal that would have
+-- died leaves the fight alive - hpRate throws when HP is unreadable and
+-- the eval machinery counts that as NOT met, whichever polarity.
+PARAM_EVAL.hpBelow = function(ctx, value)
+    local need = tonumber(value)
+    if not need then return false end
+    return hpRate(ctx) * 100 <= need
 end
 
 local IV_FIELDS = { "Talent_HP", "Talent_Melee", "Talent_Shot", "Talent_Defense" }
@@ -640,9 +653,10 @@ local function positiveLabel(id)
 end
 
 -- Human label for any id (used in blocked reasons and the config drop log).
--- Negated numerics state the complementary requirement ("Trust rank < 4")
--- instead of wrapping the "%d+" form in "not"; other negated ids wrap their
--- positive label in the notLabel template ("not Night").
+-- Negated numerics state the complementary requirement ("Trust rank < 4",
+-- "HP above 1%" for the at-most hpBelow) instead of wrapping the positive
+-- form in "not"; other negated ids wrap their positive label in the
+-- notLabel template ("not Night").
 function Conditions.label(id)
     local negated, base = splitNegation(id)
     if not negated then return positiveLabel(base) end

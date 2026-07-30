@@ -109,6 +109,11 @@ return {
             ["ivMeleeLabel"] = "Melee IV %d+",
             ["ivShotLabel"] = "Shot IV %d+",
             ["ivDefenseLabel"] = "Defense IV %d+",
+            -- at-MOST numeric (unlike the %d+ family); en-only - other
+            -- languages fall back per-key to EN via I18n.msg. Fork-added
+            -- keys like these must survive any upstream catalog regen.
+            ["hpBelowLabel"] = "HP at most %d%%",
+            ["hpBelowUnderLabel"] = "HP above %d%%",
             ["notLabel"] = "not %s",
             ["playerLevelUnderLabel"] = "Player level < %d",
             ["trustRankUnderLabel"] = "Trust rank < %d",
