@@ -953,6 +953,54 @@ local function rowPair(entry)
     return s and math.floor(s) or -1, r and math.floor(r) or -1
 end
 
+-- Writing a row's Rank (v1.8.5). The v1.8.4 receipt CONVICTED the write
+-- through arrAt's :get() copy (live 2026-07-30 01:35: static ranks
+-- resolved, write ran, after-vector identical - the unwrap hands back a
+-- by-value copy and the field write lands on the temporary). Writes now go
+-- through a measured VARIANT LADDER, each rung confirmed by re-reading the
+-- slot through a fresh arrAt before it counts:
+--   field:   arr[i].Rank = t          (raw wrapper, no unwrap)
+--   element: arr[i] = {WorkSuitability=s, Rank=t}  (whole-element table
+--            marshal - the growth pass proved the APPEND form of it on 933;
+--            the existing-index form is unproven until a rung receipt)
+-- The first rung that confirms is latched for the session as a preference,
+-- never a proof substitute - every write is still confirmed individually.
+local worksuitWriteVariant = nil
+local function writeRank(arr, i, s, t)
+    -- BOTH halves confirm (fix-verify catch): the element rung replaces the
+    -- whole row, and a marshal that sets Rank but mangles WorkSuitability
+    -- would otherwise latch as "proven" and compound - the s=0 row escapes
+    -- covered[] next evolve and the growth pass appends a duplicate
+    local function confirm()
+        local cs, cur = rowPair(arrAt(arr, i))
+        return cs == s and cur == t
+    end
+    local variants = {
+        { name = "field", try = function()
+            pcall(function() arr[i].Rank = t end)
+        end },
+        { name = "element", try = function()
+            pcall(function() arr[i] = { WorkSuitability = s, Rank = t } end)
+        end },
+    }
+    if worksuitWriteVariant == "element" then
+        variants[1], variants[2] = variants[2], variants[1]
+    end
+    for _, v in ipairs(variants) do
+        v.try()
+        if confirm() then
+            if worksuitWriteVariant ~= v.name then
+                worksuitWriteVariant = v.name
+                if Config.devMode then
+                    Log("[worksuit] write variant proven: " .. v.name)
+                end
+            end
+            return true
+        end
+    end
+    return false
+end
+
 -- census one FPalWorkSuitabilityInfo array. nil count = the array (or its
 -- length) is unreadable, and nothing is ever written blind after that.
 local function censusSuitArray(arr)
@@ -1022,19 +1070,28 @@ local function refreshWorkSuitability(param, playerCtx, actor)
             censusOk = readable > 0
         end)
         worksuitCrumb(okCensus and "craftspeeds census ok" or "craftspeeds census failed")
-        -- The saved add-rank list, READ-ONLY forever. It is censused for
-        -- one reason: whether CraftSpeeds already carries a player's paid
-        -- rank-ups on top of the species base is exactly what these two
-        -- lines answer side by side. Until a receipt says otherwise the
-        -- species map below is the whole truth, and a paid rank-up that
-        -- momentarily reads low is Transient-only - a reload restores it.
+        -- The saved add-rank list, READ-ONLY forever. Censused AND kept: the
+        -- rank getter may sum base + this paid list (SDK shape), so every
+        -- after-vs-target comparison below tests against target + addRank -
+        -- otherwise a pal with an Applied Technique book would false-report
+        -- "write did not stick". A paid rank-up that momentarily reads low
+        -- is Transient-only - a reload restores it.
         -- Own bracket: a fault HERE must never be pinned on the CraftSpeeds
         -- reads above (a shared bracket convicts the wrong call).
+        local addRank = {}
         worksuitCrumb("entering addranklist census")
         local okRl = pcall(function()
             local rl = nil
             pcall(function() rl = param.SaveParameter.GotWorkSuitabilityAddRankList end)
             local nr, dumpr = censusSuitArray(rl)
+            if nr and nr > 0 then
+                for i = 1, nr do
+                    local s, r = rowPair(arrAt(rl, i))
+                    if s >= 1 and s <= 13 and r > 0 then
+                        addRank[s] = (addRank[s] or 0) + r
+                    end
+                end
+            end
             if Config.devMode then
                 Log(string.format("[worksuit] SaveParameter.GotWorkSuitabilityAddRankList"
                     .. " (%s): %s [read-only - persisted save data]",
@@ -1112,9 +1169,13 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                 targetN > 0 and table.concat(list, ", ") or "(none - zero-suit species)"))
         end
 
-        -- ---- stage 2: the write. Both copies, in place, existing rows
-        -- first; growth (a work style the array has no row for) is a second
-        -- pass because appending to a TArray from Lua is unproven.
+        -- ---- stage 2: the write. Populated copies only, in place, existing
+        -- rows first; growth (a work style the array has no row for) is a
+        -- second pass. An EMPTY copy is skipped outright: the 01:35 receipt
+        -- showed the mirror sits at 0 rows mid-sequence and the engine
+        -- refills it later - growing rows into that window is uncontrolled
+        -- state (and the appended fields were never verified), while the
+        -- 13-slot-dense law says any POPULATED copy already has every row.
         local growthFailed = false
         if sourced then
             worksuitCrumb("entering craftspeeds write")
@@ -1123,31 +1184,42 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                     local arr = nil
                     pcall(function() arr = param[copyName].CraftSpeeds end)
                     local n = arr and arrLen(arr) or nil
-                    -- covered is booked PER COPY from that copy's own rows:
-                    -- booking copy 1's rows against the mirror would append
-                    -- duplicates whenever the copies diverge (or copy 1
-                    -- simply fails to read while the mirror is fine)
-                    local covered = {}
-                    if n then
-                        -- pass 1: rewrite the Rank of every row that exists.
-                        -- A suitability the new species does NOT have goes to
-                        -- 0 - the old form's work style is genuinely gone.
+                    if n == nil or n == 0 then
+                        if Config.devMode then
+                            Log("[worksuit] " .. copyName .. " has no rows - "
+                                .. "skipped (engine refills it)")
+                        end
+                    else
+                        -- covered is booked PER COPY from that copy's own
+                        -- rows: booking copy 1's rows against the mirror
+                        -- would append duplicates whenever the copies diverge
+                        local covered = {}
+                        -- pass 1: rewrite the Rank of every row that exists,
+                        -- via the confirmed variant ladder. A suitability the
+                        -- new species does NOT have goes to 0 - the old
+                        -- form's work style is genuinely gone.
+                        local misses = 0
                         for i = 1, n do
-                            local entry = arrAt(arr, i)
-                            local s, cur = rowPair(entry)
+                            local s, cur = rowPair(arrAt(arr, i))
                             if s >= 1 and s <= 13 then
                                 covered[s] = true
                                 local t = target[s] or 0
-                                if cur ~= t then
-                                    pcall(function() entry.Rank = t end)
+                                if cur ~= t and not writeRank(arr, i, s, t) then
+                                    misses = misses + 1
                                 end
                             end
                         end
+                        if misses > 0 and Config.devMode then
+                            Log(string.format("[worksuit] %d slot write(s) did "
+                                .. "not stick on %s (all variants tried)",
+                                misses, copyName))
+                        end
                         -- pass 2: growth. ONE attempt, then never again on
-                        -- either copy - the length is re-read to confirm the
-                        -- array actually grew, so an assignment that neither
-                        -- throws nor appends cannot walk the index past the
-                        -- end a second time.
+                        -- either copy - length re-read confirms the append,
+                        -- and the new row's FIELDS are confirmed too (the
+                        -- 01:35 appends grew the array but their field
+                        -- values were never verified - a zeroed junk row
+                        -- must count as failure, not success).
                         local tail = n
                         for s = 1, 13 do
                             if (target[s] or 0) > 0 and not covered[s]
@@ -1160,15 +1232,24 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                                 worksuitCrumb(okGrow and "craftspeeds growth ok"
                                     or "craftspeeds growth failed")
                                 local grewTo = arrLen(arr)
-                                if okGrow and grewTo and grewTo > tail then
+                                local grew = okGrow and grewTo and grewTo > tail
+                                local gs, gr = -1, -1
+                                if grew then
+                                    gs, gr = rowPair(arrAt(arr, grewTo))
+                                end
+                                if gs == s and gr == target[s] then
                                     tail = grewTo
                                 else
                                     growthFailed = true
                                     if Config.devMode then
-                                        Log(string.format("[worksuit] craftspeeds array"
-                                            .. " will not grow from Lua (%s) - existing"
+                                        Log(string.format("[worksuit] craftspeeds growth"
+                                            .. " unusable from Lua (%s: %s) - existing"
                                             .. " rows were still rewritten",
-                                            SUIT_LABELS[s] or tostring(s)))
+                                            SUIT_LABELS[s] or tostring(s),
+                                            grew and ((gs == -1 and gr == -1)
+                                                and "appended row unreadable"
+                                                or "appended row fields wrong")
+                                            or "no append"))
                                     end
                                 end
                             end
@@ -1179,7 +1260,19 @@ local function refreshWorkSuitability(param, playerCtx, actor)
             worksuitCrumb("craftspeeds write done")
         end
 
-        -- ---- read-back: a write is never trusted, only measured
+        -- ---- read-back: a write is never trusted, only measured.
+        -- slotMatches tolerates EITHER getter model (fix-verify catch): the
+        -- array holds BASE ranks, but whether GetWorkSuitabilityRank sums
+        -- the paid add list on top is undiscriminated (the only live
+        -- evidence had an empty list). A booked pal must not burn one-shot
+        -- receipts on a model guess - base and base+paid both count as
+        -- complete when a paid rank exists; with an empty list the two
+        -- models are bit-identical.
+        local function slotMatches(s2, av)
+            local base = target[s2] or 0
+            if av == base + (addRank[s2] or 0) then return true end
+            return (addRank[s2] or 0) > 0 and av == base
+        end
         local after = readSuitVector(param)
         local parts = changes(after)
         if Config.devMode then Log("[worksuit] after: " .. vecString(after)) end
@@ -1200,14 +1293,18 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                 worksuitProven = true
                 local msg = "[worksuit] refreshed via craftspeeds rebuild: "
                     .. table.concat(parts, ", ")
+                -- incomplete = ANY readable rank still off-expectation,
+                -- whatever failed it - a stuck slot write counts, not just
+                -- growth (unreadable is never evidence either way)
                 local incomplete = false
                 for s = 1, 13 do
-                    if (target[s] or 0) > 0 and (after[s] == 0 or after[s] == -1) then
+                    if after[s] ~= -1 and not slotMatches(s, after[s]) then
                         incomplete = true
                     end
                 end
-                if growthFailed and incomplete then
-                    msg = msg .. " (some new work types need a save & reload)"
+                if incomplete then
+                    msg = msg .. " (some ranks did not take - a save & reload"
+                        .. " completes them)"
                 end
                 Log(msg)
             end
@@ -1225,17 +1322,37 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         -- a purpose-built notify, not replication machinery.
 
         -- no observable change: say so once (devMode: every time), naming
-        -- WHICH kind of nothing happened - "the rebuild ran and moved nothing"
-        -- and "there was nothing to rebuild from" are different forensics -
-        -- and never let either latch the PROOF flag (a shared-ranks first
-        -- evolution must not suppress a later genuine proof line)
+        -- WHICH kind of nothing happened. THREE distinct states - the
+        -- v1.8.4 receipt conflated two of them and called a vanished write
+        -- "already correct" (law: a no-delta receipt must MEASURE which
+        -- nothing it is, never guess). None of these latch the PROOF flag.
         if Config.devMode or not worksuitQuietNoted then
             worksuitQuietNoted = true
-            Log(sourced
-                and ("[worksuit] rebuild ran, no rank changed - already correct "
-                    .. "(shared ranks or a prior refresh)")
-                or ("[worksuit] rebuild not attempted (" .. noWhy .. ") - new work "
-                    .. "styles apply after a save & reload"))
+            if not sourced then
+                Log("[worksuit] rebuild not attempted (" .. noWhy .. ") - new "
+                    .. "work styles apply after a save & reload")
+            else
+                local matched, readable = true, false
+                for s = 1, 13 do
+                    if after[s] ~= -1 then
+                        readable = true
+                        if not slotMatches(s, after[s]) then matched = false end
+                    end
+                end
+                if not readable then
+                    -- measure-never-guess: an all-unreadable vector proves
+                    -- nothing about the write either way
+                    Log("[worksuit] rank getter unreadable - cannot verify "
+                        .. "the rebuild; work styles apply after a save & reload")
+                elseif matched then
+                    Log("[worksuit] ranks already match the species - "
+                        .. "nothing to change")
+                else
+                    Log("[worksuit] write did not stick - ranks unchanged "
+                        .. "(all variants tried); new work styles apply after "
+                        .. "a save & reload")
+                end
+            end
         end
     end)
     if not okAll and (Config.devMode or not worksuitErrNoted) then

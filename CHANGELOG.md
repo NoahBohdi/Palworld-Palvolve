@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.5] - 2026-07-30 (community build, with the author's permission)
+
+### Fixed
+
+- The suitability rewrite now actually lands. 1.8.4's first live evolution produced the perfect diagnostic: the species ranks resolved from the new table, the write ran - and the read-back showed nothing moved, because the write went through an unwrapped copy of the array element and modified a temporary. Writes now go through a measured variant ladder - a direct field write on the raw element first, a whole-element assignment second - and each individual write is confirmed by re-reading that slot before it counts; the first variant that provably sticks is preferred for the rest of the session. The receipts stop guessing too: 1.8.4's no-change line said "already correct" when the truth was "the write vanished" - there are now three measured outcomes (refreshed with the delta list, ranks already match, or write did not stick), the comparison accounts for Applied-Technique ranks a pal has paid for, and a partial success flags that some ranks still need a save & reload. Also fixed on the evidence of the same session: an empty rank array (the mirror copy sits at zero rows mid-evolution while the engine refills it) is skipped instead of having rows grown into it, and a grown row now has its field values verified - the array getting longer never counted as the data being right.
+
 ## [1.8.4] - 2026-07-30 (community build, with the author's permission)
 
 ### Added
