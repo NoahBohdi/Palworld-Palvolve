@@ -35,6 +35,7 @@ local Conditions = require("conditions")
 --   gender-faithful wild spawns ......................... wildLevelLimit.genderFaithful
 --   NPC-companion pals obey the same rules .............. wildLevelLimit.npcOtomo
 --   cross-species adaptations gate eggs ................. eggFilter.gateCrossAdaptations
+--   saddle-tech census dump (devMode diagnostics) ....... techCensus
 --   withdraw-to-cancel (recall aborts + refunds) ........ withdrawCancels
 --   status-page evolution list .......................... statusEvolutions.enabled
 --   Palpedia Evolutions tab ............................. palpediaEvolutions.enabled
@@ -57,7 +58,12 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.7.5",
+    modVersion = "1.7.6",
+
+    -- Saddle-tech census (devMode only): the staged, read-only dump of the
+    -- technology table that feeds the saddle-sync generator. false disarms
+    -- it entirely - the kill switch for the crash-forensics ladder.
+    techCensus = true,
 
     -- Unlock the catch-gated technologies (saddle, Pal gear) of the target species when a
     -- pal evolves, the same way capturing one would. Needs the native companion in
@@ -1893,6 +1899,9 @@ if user then
     end
     if user.withdrawCancels ~= nil then
         Config.withdrawCancels = user.withdrawCancels == true
+    end
+    if user.techCensus ~= nil then
+        Config.techCensus = user.techCensus == true
     end
     if user.unlockCatchTech ~= nil then
         Config.unlockCatchTech = user.unlockCatchTech == true

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.6] - 2026-07-29 (community build, with the author's permission)
+
+### Fixed
+
+- The saddle-tech census no longer runs its whole table read in one first pass - 1.7.5's single-shot read landed in the same second as a crash-to-desktop, and a native marshaling fault is exactly the kind of failure Lua cannot catch. The census now climbs a ladder, one rung per 15 seconds: row names first (which already yields a usable keys-only dump), then a single trial row read, then the full table - and it waits a real 45-60 seconds of continuous, settled world before touching anything, so it can never fire while you are spawning in or opening menus. Every risky step writes a crash-proof breadcrumb to `Saved\Palvolve\techcensus_stage.txt` before and after it runs: if a step ever kills the game, the file names it outright next session instead of leaving another silent mystery. A kill switch ships too (`techCensus = false` in your config_user turns the whole diagnostic off).
+
 ## [1.7.5] - 2026-07-29 (community build, with the author's permission)
 
 ### Added
