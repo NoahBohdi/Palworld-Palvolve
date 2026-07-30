@@ -35,6 +35,7 @@ local Conditions = require("conditions")
 --   gender-faithful wild spawns ......................... wildLevelLimit.genderFaithful
 --   NPC-companion pals obey the same rules .............. wildLevelLimit.npcOtomo
 --   cross-species adaptations gate eggs ................. eggFilter.gateCrossAdaptations
+--   in-session work-suitability refresh at evolve ....... worksuitRefresh
 --   saddle-tech census dump (devMode diagnostics) ....... techCensus
 --   withdraw-to-cancel (recall aborts + refunds) ........ withdrawCancels
 --   status-page evolution list .......................... statusEvolutions.enabled
@@ -58,7 +59,16 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.8.1",
+    modVersion = "1.8.2",
+
+    -- In-session work-suitability refresh: after a species swap the pal's
+    -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
+    -- until the param is rebuilt at world load, so the party panel shows the
+    -- wrong styles for the rest of the session. With this on, the ranks are
+    -- rebuilt in place from the new species' database row at the swap. The
+    -- SAVE is never affected either way (the cache is never serialized);
+    -- false = the stock behavior, new work styles show after a save & reload.
+    worksuitRefresh = true,
 
     -- Saddle-tech census: RETIRED on build 100933 - the runtime read route
     -- was convicted of two CTDs by crumb forensics (see techcensus.lua for
@@ -1903,6 +1913,9 @@ if user then
     end
     if user.techCensus ~= nil then
         Config.techCensus = user.techCensus == true
+    end
+    if user.worksuitRefresh ~= nil then
+        Config.worksuitRefresh = user.worksuitRefresh == true
     end
     if user.unlockCatchTech ~= nil then
         Config.unlockCatchTech = user.unlockCatchTech == true

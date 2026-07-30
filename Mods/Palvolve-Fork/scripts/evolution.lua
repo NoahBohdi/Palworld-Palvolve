@@ -761,33 +761,58 @@ local function applyIvBonus(param)
     if #parts > 0 then Log("Evolution bonus (IVs): " .. table.concat(parts, ", ")) end
 end
 
--- Work-suitability refresh at the swap (v1.8.1). The previous no-op's comment
--- ("every in-session re-derive was ruled out ... a relog shows the right
--- suitability") was inherited VERBATIM from upstream v1.3.8 and never
--- re-verified: its experiments were judged by watching the UI, with no value
--- read-backs, and the relog claim only holds where the param is actually
--- reconstructed - authority-side at world load. CraftSpeeds is Transient
--- (never serialized), so the save is always correct; the problem is purely
--- the live session's cache. Two REFLECTED, container-free re-derive routes
--- exist that the old attempt list does not verifiably cover:
---   1. UPalDatabaseCharacterParameter:UpdateApplyDatabaseToIndividualParameter
---      (the construction-time stat stamping routine, callable directly) -
---      the ONE attempt shipped: it stamps species-derived TRANSIENT fields
---      and has no database source for the individual's saved talents, so it
---      cannot clobber the IV bonus.
---   2. SetWorkSuitabilityAddRank(suit, 0) - vanilla's rank-up write path -
---      is deliberately NOT attempted: it backs onto the SAVED
---      GotWorkSuitabilityAddRankList and its set-vs-add semantics for a
---      zero add are stub-unknowable; a blind call could pollute the saved
---      list invisibly or zero out rank-up progress the player paid items
---      for (review blocker; census-first law). It stays a future devMode
---      probe candidate, verified by property reads of the list itself.
--- The attempt is verified by reading the 13 per-suitability ranks before
--- and after (GetWorkSuitabilityRank: enum-in/int-out, the one bulk-free call
--- shape - every array/map suitability getter has a 933-convicted shape).
--- A rank that fails to READ is never evidence of a change. First PROOF logs
--- in ANY mode (a devMode-only proof line proves nothing); the no-change and
--- error outcomes get their own one-shot lines.
+-- Work-suitability rebuild at the swap (v1.8.2). WHERE the stale data lives:
+-- TArray<FPalWorkSuitabilityInfo> CraftSpeeds (per row: WorkSuitability enum
+-- + Rank int32), a TRANSIENT member INSIDE both save-parameter copies this
+-- file already mirrors every write to - SaveParameter and
+-- SaveParameterMirror (PalIndividualCharacterSaveParameter.h). It is stamped
+-- once at param construction and is NOT rebuilt when an evolution rewrites
+-- CharacterID, so the SAVE is never wrong (Transient = never serialized) and
+-- only the live session's cache lies. The party panel reads that cache
+-- through param:GetWorkSuitabilityRank(enumAsInt).
+--
+-- v1.8.1's single attempt - UpdateApplyDatabaseToIndividualParameter - is
+-- CONVICTED, not suspected (live receipt 2026-07-29 23:25:32): it ran clean
+-- and rebuilt NOTHING. All 13 read-backs stayed flat AND the party panel
+-- stayed stale - one cache, both stories, so "the UI just did not repaint"
+-- is not available as an excuse. The call is gone; nothing here asks the
+-- database to re-stamp the param object.
+--
+-- v1.8.2 rebuilds the cache IN PLACE, census-first, in staged steps: census
+-- CraftSpeeds on both copies -> read the SPECIES ranks for the new
+-- CharacterID -> rewrite each existing row's Rank -> read back. The species
+-- truth comes from UPalDatabaseCharacterParameter's OWN
+-- GetWorkSuitabilityRank(FName RowName, TMap<EPalWorkSuitability,int32>&) -
+-- a NAME-COLLISION trap: identical name to the individual param's
+-- GetWorkSuitabilityRank(enum)->int32, different class, different signature,
+-- and only the database one is keyed by species row name. Never call either
+-- expecting the other's shape. Its TMap is an OUT-PARAM (a fresh Lua table
+-- UE4SS fills - the proven LocalToViewport / CalcAdditionalWidgetPosition
+-- call style), NOT a by-value container RETURN: by-value struct/TArray/TMap
+-- returns are the 933-convicted native-fault class (techcensus.lua carries
+-- that conviction record) and not one is called here. Out-params are merely
+-- UNPROVEN on this build, which is why they get crumb brackets.
+--
+-- STILL BANNED: SetWorkSuitabilityAddRank(suit, 0) - vanilla's rank-up write
+-- path backs onto the SAVED GotWorkSuitabilityAddRankList, and its
+-- set-vs-add semantics for a zero add are stub-unknowable; a blind call could
+-- pollute that persisted list invisibly or zero out rank-up progress the
+-- player paid items for. The list is CENSUSED (read-only, devMode) and NEVER
+-- written - not by this path, not by any other.
+--
+-- CRUMB LAW (earned by crash #5, techcensus.lua): every unproven bridge call
+-- sits inside a flush-safe write+flush+close bracket in worksuit_stage.txt
+-- next to the snapshot file, because a hard native AV eats the log's final
+-- second. "entering X" with no "X ok" next session names the call a native
+-- fault no pcall could have caught. NO early return may sit between a
+-- bracket's two halves - a bail that consumes the bracket reads as a crash
+-- and falsely convicts the one call the bracket exists to judge.
+--
+-- Nothing here trusts a write: the 13 ranks are read before and after
+-- (GetWorkSuitabilityRank - enum-in/int-out, the one bulk-free shape on this
+-- object), and a rank that fails to READ is never evidence of a change.
+-- First PROOF logs in ANY mode (a devMode-only proof line proves nothing);
+-- the no-change and error outcomes get their own one-shot lines.
 --
 -- EPalWorkSuitability ordinals are a STATIC header-derived table
 -- (EPalWorkSuitability.h; the UEnum object is never touched - CTD law):
@@ -797,9 +822,49 @@ local SUIT_LABELS = {
     [9] = "Oil", [10] = "Medicine", [11] = "Cooling", [12] = "Transport",
     [13] = "Farming",
 }
+-- both save-parameter copies, in write order (the fork mirrors every write)
+local SUIT_COPIES = { "SaveParameter", "SaveParameterMirror" }
 local worksuitProven = false      -- latched ONLY by a real observed delta
 local worksuitQuietNoted = false  -- the honest no-change line, once
 local worksuitErrNoted = false    -- the error line, once
+local worksuitCrumbPath = nil     -- resolved once, from the snapshot file's dir
+local worksuitCrumbHeader = false
+
+-- Flush-safe stage crumb: open/write/flush/close per line, because a hard
+-- native AV eats the UE4SS log's last second and the console is then no
+-- witness. Written in ANY mode - this is crash forensics, not chatter - and
+-- entirely inside pcall: an io failure must NEVER break an evolution.
+-- Append-only by design; an orphaned "entering X" from a crashed run is the
+-- evidence, so nothing here ever truncates the file.
+local function worksuitCrumb(line)
+    pcall(function()
+        if not worksuitCrumbPath then
+            -- same directory as the snapshot file, whose path is already
+            -- derived from this script's own location (no second copy of
+            -- that path logic)
+            local dir = STATE_FILE:match("^(.*)[/\\]")
+            worksuitCrumbPath = (dir and (dir .. "\\worksuit_stage.txt"))
+                or "worksuit_stage.txt"
+        end
+        local f = io.open(worksuitCrumbPath, "a")
+        if not f then return end
+        if not worksuitCrumbHeader then
+            f:write("=== session start, modVersion "
+                .. tostring(Config.modVersion) .. "\n")
+            worksuitCrumbHeader = true
+        end
+        f:write(os.date("%Y-%m-%d %H:%M:%S") .. " " .. line .. "\n")
+        f:flush()
+        f:close()
+    end)
+end
+
+-- an unknown ordinal prints its number (%g: a tonumber'd enum may arrive as
+-- a float, and %d would throw on a non-integral one)
+local function suitName(s)
+    return SUIT_LABELS[s] or string.format("%g", tonumber(s) or 0)
+end
+
 local function readSuitVector(param)
     local v = {}
     for s = 1, 13 do
@@ -809,61 +874,394 @@ local function readSuitVector(param)
     end
     return v
 end
+
+-- the whole 13-slot vector on one devMode line; an unreadable slot prints "?"
+local function vecString(v)
+    local parts = {}
+    for s = 1, 13 do
+        local r = v[s]
+        parts[#parts + 1] = SUIT_LABELS[s]:sub(1, 3) .. ":"
+            .. ((r == nil or r == -1) and "?" or string.format("%g", r))
+    end
+    return table.concat(parts, " ")
+end
+
+-- TArray access, house pattern (conditions.lua forEachInArray): GetArrayNum
+-- first, # as the fallback; indexed access hands back RemoteUnrealParam
+-- wrappers, so :get() before touching members. ForEach is deliberately NOT
+-- used here - its element wrapper is only valid inside the callback, and the
+-- write pass writes through the very element it reads.
+local function arrLen(arr)
+    local n = nil
+    pcall(function() n = arr:GetArrayNum() end)
+    if type(n) ~= "number" then pcall(function() n = #arr end) end
+    return (type(n) == "number") and math.floor(n) or nil
+end
+
+local function arrAt(arr, i)
+    local e = nil
+    pcall(function() e = arr[i] end)
+    if type(e) == "userdata" then
+        local g = nil
+        pcall(function() g = e:get() end)
+        if g ~= nil then e = g end
+    end
+    return e
+end
+
+-- one row's (suitability, rank); -1 for either half that will not read
+local function rowPair(entry)
+    local s, r = nil, nil
+    if entry ~= nil then
+        pcall(function() s = tonumber(entry.WorkSuitability) end)
+        pcall(function() r = tonumber(entry.Rank) end)
+    end
+    return s and math.floor(s) or -1, r and math.floor(r) or -1
+end
+
+-- census one FPalWorkSuitabilityInfo array. nil count = the array (or its
+-- length) is unreadable, and nothing is ever written blind after that.
+local function censusSuitArray(arr)
+    if arr == nil then return nil, "unreadable" end
+    local n = arrLen(arr)
+    if n == nil then return nil, "length unreadable" end
+    local parts = {}
+    for i = 1, n do
+        local s, r = rowPair(arrAt(arr, i))
+        parts[#parts + 1] = string.format("%s:%g", suitName(s), r)
+    end
+    return n, (#parts > 0) and table.concat(parts, ", ") or "empty"
+end
+
 local function refreshWorkSuitability(param, playerCtx, actor)
+    -- kill switch: false = stock behavior, new work styles at save & reload
+    if Config.worksuitRefresh == false then return end
     local okAll = pcall(function()
         if not (param and param:IsValid()) then return end
         local before = readSuitVector(param)
+        if Config.devMode then Log("[worksuit] before: " .. vecString(before)) end
         local function changes(after)
             local parts = {}
             for s = 1, 13 do
                 -- a failed read (-1 sentinel) on EITHER side is never
                 -- evidence of a change - phantom deltas must not latch proof
                 if before[s] ~= -1 and after[s] ~= -1 and after[s] ~= before[s] then
-                    parts[#parts + 1] = string.format("%s %d->%d",
+                    parts[#parts + 1] = string.format("%s %g->%g",
                         SUIT_LABELS[s], before[s], after[s])
                 end
             end
             return parts
         end
-        -- the database re-apply (construction's own stamping call). Only
-        -- attempted with a LIVE context object - the caller guarantees the
-        -- actor (or player controller) is alive; the despawned-actor sites
-        -- do not call this function at all (review major: an internal actor
-        -- deref in the stub body would be a pcall-transparent native fault).
-        local applied = false
-        pcall(function()
-            local util = palUtility()
-            local ctxObj = (playerCtx and playerCtx.pc) or actor
-            if not (util and ctxObj and ctxObj:IsValid()) then return end
-            local db = util:GetDatabaseCharacterParameter(ctxObj)
-            if db and db:IsValid() then
-                db:UpdateApplyDatabaseToIndividualParameter(param)
-                applied = true
+
+        -- ---- stage 0: census. Nothing is written that was not first read.
+        local cid = nil
+        pcall(function() cid = param.SaveParameter.CharacterID:ToString() end)
+        if type(cid) ~= "string" or cid == "" then cid = nil end
+        local censusOk = false
+        worksuitCrumb("entering craftspeeds census")
+        local okCensus = pcall(function()
+            local readable = 0
+            for _, copyName in ipairs(SUIT_COPIES) do
+                local arr = nil
+                pcall(function() arr = param[copyName].CraftSpeeds end)
+                local n, dump = censusSuitArray(arr)
+                if n then readable = readable + 1 end
+                if Config.devMode then
+                    Log(string.format("[worksuit] %s.CraftSpeeds (%s): %s", copyName,
+                        n and string.format("%d", n) or "?", dump))
+                end
+            end
+            censusOk = readable > 0
+        end)
+        worksuitCrumb(okCensus and "craftspeeds census ok" or "craftspeeds census failed")
+        -- The saved add-rank list, READ-ONLY forever. It is censused for
+        -- one reason: whether CraftSpeeds already carries a player's paid
+        -- rank-ups on top of the species base is exactly what these two
+        -- lines answer side by side. Until a receipt says otherwise the
+        -- species map below is the whole truth, and a paid rank-up that
+        -- momentarily reads low is Transient-only - a reload restores it.
+        -- Own bracket: a fault HERE must never be pinned on the CraftSpeeds
+        -- reads above (a shared bracket convicts the wrong call).
+        worksuitCrumb("entering addranklist census")
+        local okRl = pcall(function()
+            local rl = nil
+            pcall(function() rl = param.SaveParameter.GotWorkSuitabilityAddRankList end)
+            local nr, dumpr = censusSuitArray(rl)
+            if Config.devMode then
+                Log(string.format("[worksuit] SaveParameter.GotWorkSuitabilityAddRankList"
+                    .. " (%s): %s [read-only - persisted save data]",
+                    nr and string.format("%d", nr) or "?", dumpr))
             end
         end)
-        if applied then
-            local parts = changes(readSuitVector(param))
+        worksuitCrumb(okRl and "addranklist census ok" or "addranklist census failed")
+        if not okCensus then
+            censusOk = false
+            if Config.devMode then
+                Log("[worksuit] craftspeeds census errored - nothing written")
+            end
+        end
+
+        -- ---- stage 1: the rebuild SOURCE - the species ranks of the new
+        -- CharacterID, from the DATABASE object's same-named getter. Only
+        -- with a LIVE context object: the caller guarantees the actor (or
+        -- player controller) is alive; the despawned-actor sites do not call
+        -- this function at all (an internal actor deref inside a stub body
+        -- would be a pcall-transparent native fault).
+        local target, targetN, dbSeen, readErred = {}, 0, false, false
+        local noWhy = "no live context or database unavailable"
+        if censusOk and cid then
+            pcall(function()
+                local util = palUtility()
+                local ctxObj = (playerCtx and playerCtx.pc) or actor
+                if not (util and ctxObj and ctxObj:IsValid()) then return end
+                local db = util:GetDatabaseCharacterParameter(ctxObj)
+                if not (db and db:IsValid()) then return end
+                dbSeen = true
+                local function take(k, v)
+                    local ord, rank = tonumber(k), tonumber(v)
+                    if not (ord and rank) then return end -- unparseable: skip
+                    ord, rank = math.floor(ord), math.floor(rank)
+                    if ord >= 1 and ord <= 13 and rank > 0 and target[ord] == nil then
+                        target[ord] = rank
+                        return true
+                    end
+                end
+                local function readRanks(rowName, enterTag, okTag)
+                    local out, rv, added = {}, nil, 0
+                    worksuitCrumb("entering species rank map " .. enterTag
+                        .. " for " .. rowName)
+                    -- the closer must carry the pcall verdict: a blind "ok"
+                    -- would graduate this unproven call shape on a session
+                    -- where the call never even ran (false exoneration)
+                    local okCall = pcall(function()
+                        rv = db:GetWorkSuitabilityRank(FName(rowName), out)
+                    end)
+                    worksuitCrumb("species rank map " .. okTag
+                        .. (okCall and " ok" or " failed"))
+                    if not okCall then readErred = true end
+                    -- route A: the out-param table UE4SS filled. Entries may
+                    -- arrive as plain numbers OR as param wrappers - attempt
+                    -- the :get() unwrap either way (a throw keeps the raw
+                    -- value), so a wrapper-shaped fill is not silently empty.
+                    -- A walk that THROWS is an errored read, not an empty one.
+                    local okOut = pcall(function()
+                        for k, v in pairs(out) do
+                            local kk, vv = k, v
+                            pcall(function() kk = k:get() end)
+                            pcall(function() vv = v:get() end)
+                            if take(kk, vv) then added = added + 1 end
+                        end
+                    end)
+                    if not okOut then readErred = true end
+                    -- route B: UE4SS also surfaces out-params as RETURN
+                    -- values, and a TMap arrives there as a wrapper, not a
+                    -- table - measure the RV shape, never assume it. Own
+                    -- bracket: the wrapper is already constructed, but
+                    -- walking one is not a proven read on this build.
+                    if added == 0 and rv ~= nil then
+                        if type(rv) == "table" then
+                            pcall(function()
+                                for k, v in pairs(rv) do
+                                    if take(k, v) then added = added + 1 end
+                                end
+                            end)
+                        else
+                            worksuitCrumb("entering species rank map RV walk " .. okTag)
+                            local okWalk = pcall(function()
+                                rv:ForEach(function(k, v)
+                                    local kk, vv = k, v
+                                    pcall(function() kk = k:get() end)
+                                    pcall(function() vv = v:get() end)
+                                    if take(kk, vv) then added = added + 1 end
+                                end)
+                            end)
+                            worksuitCrumb("species rank map RV walk " .. okTag
+                                .. (okWalk and " ok" or " failed"))
+                            if not okWalk then readErred = true end
+                        end
+                    end
+                    return added
+                end
+                targetN = readRanks(cid, "read (TMap out-param)", "read") or 0
+                -- an alpha's own BOSS_ row may carry no suitability block at
+                -- all; the base species row is then the truth. Assumed
+                -- all-or-nothing: a PARTIAL boss row would suppress this
+                -- retry and zero base-only suits for the session - if the
+                -- census receipts ever show one, revisit.
+                if targetN == 0 and cid:sub(1, 5) == "BOSS_" then
+                    targetN = readRanks(cid:sub(6), "retry (base id)", "retry") or 0
+                end
+            end)
+        end
+        if not censusOk then
+            noWhy = "craftspeeds census unreadable"
+        elseif not cid then
+            noWhy = "character id unreadable"
+        elseif targetN == 0 then
+            -- "the read errored" and "the read ran and found nothing" are
+            -- different forensics - never collapse them into one reason
+            if dbSeen then
+                noWhy = (readErred and "species rank map read errored for "
+                    or "species rank map empty for ") .. tostring(cid)
+            end
+            if Config.devMode and dbSeen then
+                Log("[worksuit] " .. noWhy .. " - no rebuild source, skipping write")
+            end
+        elseif Config.devMode then
+            local list = {}
+            for s = 1, 13 do
+                if target[s] then
+                    list[#list + 1] = string.format("%s:%g", SUIT_LABELS[s], target[s])
+                end
+            end
+            Log(string.format("[worksuit] species ranks for %s: %s", cid,
+                table.concat(list, ", ")))
+        end
+
+        -- ---- stage 2: the write. Both copies, in place, existing rows
+        -- first; growth (a work style the array has no row for) is a second
+        -- pass because appending to a TArray from Lua is unproven.
+        local growthFailed = false
+        if targetN > 0 then
+            worksuitCrumb("entering craftspeeds write")
+            pcall(function()
+                for _, copyName in ipairs(SUIT_COPIES) do
+                    local arr = nil
+                    pcall(function() arr = param[copyName].CraftSpeeds end)
+                    local n = arr and arrLen(arr) or nil
+                    -- covered is booked PER COPY from that copy's own rows:
+                    -- booking copy 1's rows against the mirror would append
+                    -- duplicates whenever the copies diverge (or copy 1
+                    -- simply fails to read while the mirror is fine)
+                    local covered = {}
+                    if n then
+                        -- pass 1: rewrite the Rank of every row that exists.
+                        -- A suitability the new species does NOT have goes to
+                        -- 0 - the old form's work style is genuinely gone.
+                        for i = 1, n do
+                            local entry = arrAt(arr, i)
+                            local s, cur = rowPair(entry)
+                            if s >= 1 and s <= 13 then
+                                covered[s] = true
+                                local t = target[s] or 0
+                                if cur ~= t then
+                                    pcall(function() entry.Rank = t end)
+                                end
+                            end
+                        end
+                        -- pass 2: growth. ONE attempt, then never again on
+                        -- either copy - the length is re-read to confirm the
+                        -- array actually grew, so an assignment that neither
+                        -- throws nor appends cannot walk the index past the
+                        -- end a second time.
+                        local tail = n
+                        for s = 1, 13 do
+                            if (target[s] or 0) > 0 and not covered[s]
+                                and not growthFailed then
+                                worksuitCrumb(string.format(
+                                    "entering craftspeeds growth (suit %d)", s))
+                                local okGrow = pcall(function()
+                                    arr[tail + 1] = { WorkSuitability = s, Rank = target[s] }
+                                end)
+                                worksuitCrumb(okGrow and "craftspeeds growth ok"
+                                    or "craftspeeds growth failed")
+                                local grewTo = arrLen(arr)
+                                if okGrow and grewTo and grewTo > tail then
+                                    tail = grewTo
+                                else
+                                    growthFailed = true
+                                    if Config.devMode then
+                                        Log(string.format("[worksuit] craftspeeds array"
+                                            .. " will not grow from Lua (%s) - existing"
+                                            .. " rows were still rewritten",
+                                            SUIT_LABELS[s] or tostring(s)))
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+            worksuitCrumb("craftspeeds write done")
+        end
+
+        -- ---- read-back: a write is never trusted, only measured
+        local after = readSuitVector(param)
+        local parts = changes(after)
+        if Config.devMode then Log("[worksuit] after: " .. vecString(after)) end
+        if #parts > 0 then
+            -- a delta may only be CLAIMED by a write that actually ran: a
+            -- rank that moved on its own (engine re-derive between the two
+            -- reads) must neither latch the proof nor name a mechanism that
+            -- never executed - misattributed receipts poison the forensics
+            if targetN == 0 then
+                if Config.devMode or not worksuitQuietNoted then
+                    worksuitQuietNoted = true
+                    Log("[worksuit] ranks changed without a rebuild write "
+                        .. "(engine re-derive?): " .. table.concat(parts, ", "))
+                end
+                return
+            end
+            if Config.devMode or not worksuitProven then
+                worksuitProven = true
+                local msg = "[worksuit] refreshed via craftspeeds rebuild: "
+                    .. table.concat(parts, ", ")
+                local incomplete = false
+                for s = 1, 13 do
+                    if (target[s] or 0) > 0 and (after[s] == 0 or after[s] == -1) then
+                        incomplete = true
+                    end
+                end
+                if growthFailed and incomplete then
+                    msg = msg .. " (some new work types need a save & reload)"
+                end
+                Log(msg)
+            end
+            return
+        end
+
+        -- ---- stage 3: last-resort re-derive/repaint nudge, reached only
+        -- when the write moved nothing (whether or not it ran). Unproven, so
+        -- bracketed; the IsValid re-check sits BEFORE the bracket opens.
+        if param:IsValid() then
+            worksuitCrumb("entering OnRep_SaveParameter nudge")
+            local okRep = pcall(function() param:OnRep_SaveParameter() end)
+            worksuitCrumb(okRep and "OnRep nudge ok" or "OnRep nudge failed")
+            after = readSuitVector(param)
+            parts = changes(after)
+            if Config.devMode then Log("[worksuit] after nudge: " .. vecString(after)) end
             if #parts > 0 then
+                -- same attribution rule as above: an errored nudge cannot
+                -- claim a delta it did not cause
+                if not okRep then
+                    if Config.devMode or not worksuitQuietNoted then
+                        worksuitQuietNoted = true
+                        Log("[worksuit] ranks changed without a rebuild write "
+                            .. "(engine re-derive?): " .. table.concat(parts, ", "))
+                    end
+                    return
+                end
                 if Config.devMode or not worksuitProven then
                     worksuitProven = true
-                    Log("[worksuit] refreshed via database re-apply: "
+                    Log("[worksuit] refreshed via OnRep re-derive: "
                         .. table.concat(parts, ", "))
                 end
                 return
             end
         end
+
         -- no observable change: say so once (devMode: every time), naming
-        -- WHICH kind of nothing happened - "attempted, no delta" and "could
-        -- not attempt" are different forensics - and never let either latch
-        -- the PROOF flag (a shared-ranks first evolution must not suppress a
-        -- later genuine proof line - review catch)
+        -- WHICH kind of nothing happened - "the rebuild ran and moved nothing"
+        -- and "there was nothing to rebuild from" are different forensics -
+        -- and never let either latch the PROOF flag (a shared-ranks first
+        -- evolution must not suppress a later genuine proof line)
         if Config.devMode or not worksuitQuietNoted then
             worksuitQuietNoted = true
-            Log(applied
-                and ("[worksuit] re-apply ran but no rank changed (forms may share "
-                    .. "ranks; otherwise new work styles apply after a save & reload)")
-                or ("[worksuit] refresh not attempted (no live context or database "
-                    .. "unavailable) - new work styles apply after a save & reload"))
+            Log((targetN > 0)
+                and ("[worksuit] rebuild ran but ranks unchanged - new work styles "
+                    .. "apply after a save & reload")
+                or ("[worksuit] rebuild not attempted (" .. noWhy .. ") - new work "
+                    .. "styles apply after a save & reload"))
         end
     end)
     if not okAll and (Config.devMode or not worksuitErrNoted) then

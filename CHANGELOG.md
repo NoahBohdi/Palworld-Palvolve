@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.2] - 2026-07-30 (community build, with the author's permission)
+
+### Fixed
+
+- The in-session work-suitability refresh now rebuilds the actual cache. 1.8.1's attempt was honest but wrong about the mechanism: its database re-apply call ran cleanly and changed nothing - proven live the same evening by an Elphidran that became an Elphidran Aqua and kept showing only Lumbering (the receipt said "no rank changed" and the panel agreed). The real story, from the SDK: the ranks the party screen draws live in a transient per-pal array (`CraftSpeeds`) inside the save-parameter struct - two full copies of it - stamped once at construction and never touched by a species change. The refresh now goes at that array directly: it reads the new species' true ranks from the game's own character database (with a fallback for Alpha pals whose BOSS row carries no suitability block), rewrites every existing row in both copies, and appends rows for genuinely new work types - an Elphidran Aqua gains Watering 4 on the spot, keeps Lumbering 3, and a paid Applied-Technique rank stays where the save put it. Every step is measured, never trusted: the thirteen ranks are read back through the same call the UI uses, the first proven refresh logs in any mode, a rank that moves without our write is reported as exactly that instead of being claimed, and the save-and-reload fallback remains the honest last line. The two genuinely unproven bridge shapes involved (a map-valued out-parameter and growing an array from Lua) are crumb-bracketed to `worksuit_stage.txt` - if either ever kills the game, the file names the culprit next session. New switch: `worksuitRefresh` (default on, settable from `config_user.lua`); `false` restores stock behavior, where new work styles arrive at the next save & reload.
+
 ## [1.8.1] - 2026-07-29 (community build, with the author's permission)
 
 ### Fixed
