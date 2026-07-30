@@ -36,7 +36,9 @@ const KNOWN_GEAR = new Set(("boar kitsunebi kitsunebi_ice garm alpaca weaseldrag
   "suzaku suzaku_water volcanicmonster volcanicmonster_ice skydragon skydragon_grass icenarwhal icenarwhal_fire " +
   "kingbahamut kingbahamut_dragon grassgolem_dark " +
   // individually probed 2026-07-29 (missing from the index summarize):
-  "fairydragon_water birddragon_ice").split(/\s+/));
+  "fairydragon_water birddragon_ice " +
+  // probed 2026-07-30 (paldb Maraith_Saddle page: SkillUnlock_GhostBeast, tech 37):
+  "ghostbeast").split(/\s+/));
 
 // --- parse the map ---
 const mapSrc = fs.readFileSync(mapPath, "utf8");
