@@ -1,4 +1,4 @@
--- Palvolve configuration: evolution map and settings.
+﻿-- Palvolve configuration: evolution map and settings.
 -- Categories: "evolution" (small -> big form), "funchain" (across family lines),
 -- "adaptation" (element variant). stone: "evolution" | "adaptation" - item costs
 -- only apply while requireStone is true.
@@ -58,12 +58,13 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.7.6",
+    modVersion = "1.7.7",
 
-    -- Saddle-tech census (devMode only): the staged, read-only dump of the
-    -- technology table that feeds the saddle-sync generator. false disarms
-    -- it entirely - the kill switch for the crash-forensics ladder.
-    techCensus = true,
+    -- Saddle-tech census: RETIRED on build 100933 - the runtime read route
+    -- was convicted of two CTDs by crumb forensics (see techcensus.lua for
+    -- the record). The module no-ops regardless of this flag now; it stays
+    -- for config compatibility and for a future build's revalidation run.
+    techCensus = false,
 
     -- Unlock the catch-gated technologies (saddle, Pal gear) of the target species when a
     -- pal evolves, the same way capturing one would. Needs the native companion in

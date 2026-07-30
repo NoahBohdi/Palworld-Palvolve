@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.7] - 2026-07-29 (community build, with the author's permission)
+
+### Fixed
+
+- The saddle-tech census is retired - permanently on this game build. Its 1.7.6 breadcrumb ladder did exactly what it was built for: the crumb file ended at "entering probe" with no survival line, convicting the game's by-value technology-row read of both crash-to-desktops (and a follow-up run showed even the row-NAME reads return no usable content from Lua on this build). The module now no-ops with a one-line notice, and the conviction record lives in its header so nobody re-walks this path until a new game build revalidates it. The saddle-sync feature loses nothing: the technology row keys follow a plain naming convention (confirmed against community databases), so the level overrides can be generated straight from your evolution map with no runtime reads at all.
+
 ## [1.7.6] - 2026-07-29 (community build, with the author's permission)
 
 ### Fixed
