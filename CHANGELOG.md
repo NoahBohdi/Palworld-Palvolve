@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.8] - 2026-07-30 (community build, with the author's permission)
+
+### Changed
+
+- The suitability investigation reaches its verdict, and the receipts now tell it straight. 1.8.6's discriminator ran on a live evolution and settled the three-way question in one pass: the rank rewrite genuinely lands in the pal's save structure - a completely fresh read of the array shows the new ranks, still there a second later - but the number the game displays comes from a native-side copy built once when the pal was constructed, and no data write from a mod can reach it on this game build. In-session, the panel simply cannot be told; at the next save & reload the game rebuilds everything from the species and all of it is correct. The receipt for this case no longer says "write did not stick" (it sticks fine): it now reports exactly what was measured - ranks written to the save struct, display is a native copy, panel updates at reload. The groundwork is all real and stays: the moment a future game build (or a native companion hook) exposes the display path, the whole pipeline behind it already works.
+
 ## [1.8.7] - 2026-07-30 (community build, with the author's permission)
 
 ### Added

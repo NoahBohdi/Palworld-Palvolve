@@ -1285,6 +1285,10 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         --      fresh census reads NEW, getter stays old;
         --   H3 the engine clobbers the array post-reveal -> fresh census
         --      NEW now, OLD at the +1s recheck below.
+        -- freshAgrees: a FRESH handle read the array back matching target -
+        -- the write persisted in the save struct even if the getter (the
+        -- native-cache surface, per the 03:14 H2 verdict) never shows it
+        local freshAgrees = false
         if sourced then
             local function freshDump()
                 local fn, fd = nil, nil
@@ -1332,6 +1336,8 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                     Log(string.format("[worksuit] post-write-back fresh census (%s): %s",
                         fn2 and string.format("%d", fn2) or "?", fd2 or "?"))
                 end
+            elseif fn and fn > 0 then
+                freshAgrees = true
             end
             -- +1s recheck (H3 clobber window): one-shot, latched per the
             -- crash-#7 law, devMode only, IsValid-guarded - pure logging
@@ -1432,6 +1438,15 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                 elseif matched then
                     Log("[worksuit] ranks already match the species - "
                         .. "nothing to change")
+                elseif freshAgrees then
+                    -- the 03:14 H2 verdict, now the receipt tells the truth:
+                    -- the save-struct array holds the new ranks (fresh-handle
+                    -- read-back matched target) but the getter/panel read a
+                    -- native-side cache built at construction - unreachable
+                    -- from Lua data writes on this build
+                    Log("[worksuit] ranks written to the save struct, but the "
+                        .. "game displays a native-side copy this build won't "
+                        .. "let us touch - the panel updates at next save & reload")
                 else
                     Log("[worksuit] write did not stick - ranks unchanged "
                         .. "(all variants tried); new work styles apply after "
