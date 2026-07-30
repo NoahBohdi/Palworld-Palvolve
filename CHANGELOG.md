@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.1] - 2026-07-29 (community build, with the author's permission)
+
+### Fixed
+
+- Evolved and adapted pals now gain their new form's work suitabilities in the same session - an Elphidran that becomes an Elphidran Aqua starts Watering without waiting for a reload. The old behavior rested on an inherited upstream note claiming nothing could refresh the suitability cache in-session; re-investigation showed that note was never verified by reading values back, and that the game's own construction-time stat-stamping routine is directly callable. The mod now invokes it the moment the evolved pal's new body is confirmed alive, verifies by reading all thirteen suitability ranks before and after, and reports the first proof in the log ("refreshed via database re-apply: Watering 0->3"). Where no change is observed it says so honestly, and the save-and-reload fallback always remains (the save data was always correct - suitabilities re-derive from the new species at every load). The full heal is re-applied after the refresh so a re-derived maximum is topped up properly. Deliberately NOT included: a second refresh trick through the rank-up item machinery - it writes a field that persists into the save and its exact behavior cannot be read from the SDK, so it stays out until a proper probe session clears it.
+
 ## [1.8.0] - 2026-07-29 (community build, with the author's permission)
 
 ### Added

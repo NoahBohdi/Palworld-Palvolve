@@ -761,16 +761,115 @@ local function applyIvBonus(param)
     if #parts > 0 then Log("Evolution bonus (IVs): " .. table.concat(parts, ", ")) end
 end
 
--- The base work suitability the Team/Palbox UI shows is a native cache built only
--- when the individual param is CONSTRUCTED (deserialized), which is why it reads
--- the new species only after a relog. Every in-session re-derive was ruled out:
--- writing SaveParameter.CraftSpeeds, OnRep_SaveParameter, the character-database
--- apply, and the actor rebuild all leave the cache stale; the only true fix is
--- reconstructing the param (CreateIndividual*), which hard-crashes when called
--- from Lua (native delegate/struct marshalling). The swap already persists the new
--- CharacterID, so the save is correct and a relog shows the right suitability.
--- Kept as a no-op hook so the swap sites have a single place to revisit this.
+-- Work-suitability refresh at the swap (v1.8.1). The previous no-op's comment
+-- ("every in-session re-derive was ruled out ... a relog shows the right
+-- suitability") was inherited VERBATIM from upstream v1.3.8 and never
+-- re-verified: its experiments were judged by watching the UI, with no value
+-- read-backs, and the relog claim only holds where the param is actually
+-- reconstructed - authority-side at world load. CraftSpeeds is Transient
+-- (never serialized), so the save is always correct; the problem is purely
+-- the live session's cache. Two REFLECTED, container-free re-derive routes
+-- exist that the old attempt list does not verifiably cover:
+--   1. UPalDatabaseCharacterParameter:UpdateApplyDatabaseToIndividualParameter
+--      (the construction-time stat stamping routine, callable directly) -
+--      the ONE attempt shipped: it stamps species-derived TRANSIENT fields
+--      and has no database source for the individual's saved talents, so it
+--      cannot clobber the IV bonus.
+--   2. SetWorkSuitabilityAddRank(suit, 0) - vanilla's rank-up write path -
+--      is deliberately NOT attempted: it backs onto the SAVED
+--      GotWorkSuitabilityAddRankList and its set-vs-add semantics for a
+--      zero add are stub-unknowable; a blind call could pollute the saved
+--      list invisibly or zero out rank-up progress the player paid items
+--      for (review blocker; census-first law). It stays a future devMode
+--      probe candidate, verified by property reads of the list itself.
+-- The attempt is verified by reading the 13 per-suitability ranks before
+-- and after (GetWorkSuitabilityRank: enum-in/int-out, the one bulk-free call
+-- shape - every array/map suitability getter has a 933-convicted shape).
+-- A rank that fails to READ is never evidence of a change. First PROOF logs
+-- in ANY mode (a devMode-only proof line proves nothing); the no-change and
+-- error outcomes get their own one-shot lines.
+--
+-- EPalWorkSuitability ordinals are a STATIC header-derived table
+-- (EPalWorkSuitability.h; the UEnum object is never touched - CTD law):
+local SUIT_LABELS = {
+    [1] = "Kindling", [2] = "Watering", [3] = "Planting", [4] = "Electricity",
+    [5] = "Handiwork", [6] = "Gathering", [7] = "Lumbering", [8] = "Mining",
+    [9] = "Oil", [10] = "Medicine", [11] = "Cooling", [12] = "Transport",
+    [13] = "Farming",
+}
+local worksuitProven = false      -- latched ONLY by a real observed delta
+local worksuitQuietNoted = false  -- the honest no-change line, once
+local worksuitErrNoted = false    -- the error line, once
+local function readSuitVector(param)
+    local v = {}
+    for s = 1, 13 do
+        local r = nil
+        pcall(function() r = param:GetWorkSuitabilityRank(s) end)
+        v[s] = (type(r) == "number") and r or -1
+    end
+    return v
+end
 local function refreshWorkSuitability(param, playerCtx, actor)
+    local okAll = pcall(function()
+        if not (param and param:IsValid()) then return end
+        local before = readSuitVector(param)
+        local function changes(after)
+            local parts = {}
+            for s = 1, 13 do
+                -- a failed read (-1 sentinel) on EITHER side is never
+                -- evidence of a change - phantom deltas must not latch proof
+                if before[s] ~= -1 and after[s] ~= -1 and after[s] ~= before[s] then
+                    parts[#parts + 1] = string.format("%s %d->%d",
+                        SUIT_LABELS[s], before[s], after[s])
+                end
+            end
+            return parts
+        end
+        -- the database re-apply (construction's own stamping call). Only
+        -- attempted with a LIVE context object - the caller guarantees the
+        -- actor (or player controller) is alive; the despawned-actor sites
+        -- do not call this function at all (review major: an internal actor
+        -- deref in the stub body would be a pcall-transparent native fault).
+        local applied = false
+        pcall(function()
+            local util = palUtility()
+            local ctxObj = (playerCtx and playerCtx.pc) or actor
+            if not (util and ctxObj and ctxObj:IsValid()) then return end
+            local db = util:GetDatabaseCharacterParameter(ctxObj)
+            if db and db:IsValid() then
+                db:UpdateApplyDatabaseToIndividualParameter(param)
+                applied = true
+            end
+        end)
+        if applied then
+            local parts = changes(readSuitVector(param))
+            if #parts > 0 then
+                if Config.devMode or not worksuitProven then
+                    worksuitProven = true
+                    Log("[worksuit] refreshed via database re-apply: "
+                        .. table.concat(parts, ", "))
+                end
+                return
+            end
+        end
+        -- no observable change: say so once (devMode: every time), naming
+        -- WHICH kind of nothing happened - "attempted, no delta" and "could
+        -- not attempt" are different forensics - and never let either latch
+        -- the PROOF flag (a shared-ranks first evolution must not suppress a
+        -- later genuine proof line - review catch)
+        if Config.devMode or not worksuitQuietNoted then
+            worksuitQuietNoted = true
+            Log(applied
+                and ("[worksuit] re-apply ran but no rank changed (forms may share "
+                    .. "ranks; otherwise new work styles apply after a save & reload)")
+                or ("[worksuit] refresh not attempted (no live context or database "
+                    .. "unavailable) - new work styles apply after a save & reload"))
+        end
+    end)
+    if not okAll and (Config.devMode or not worksuitErrNoted) then
+        worksuitErrNoted = true
+        Log("[worksuit] refresh attempt errored - work styles apply after a save & reload")
+    end
 end
 
 -- ---------------------------------------------------------------- polling helper
@@ -1372,10 +1471,14 @@ local function performEvolution(p)
         if txn then txn.commit() end
         applyIvBonus(param)
         pcall(function() param:FullRecoveryHP() end)
+        -- NO suitability refresh here: on the common SP path the old body is
+        -- already DESTROYED (DirectTeardown) at this point, the same state
+        -- the primed site rules out for an unprobed native call. The refresh
+        -- runs at the fresh-actor moments instead: the SP reveal completion
+        -- and the mpseq activation (fix-verify consistency catch).
         -- from here on the evolution HAPPENED: the protection window's final
         -- heal on close is legitimate (pre-swap aborts skip it)
         if prot then prot.swapCommitted = true end
-        refreshWorkSuitability(param, playerCtx, actor)
 
         -- Snapshot only AFTER a successful swap (no phantom rollback entries);
         -- stores the RAW ids (BOSS_ included) so a rollback restores the alpha
@@ -1816,6 +1919,15 @@ local function performEvolution(p)
                             pair.from, pair.to, level,
                             nickname ~= "" and (" '" .. nickname .. "'") or ""))
                         startRevealDiagnostics(holder, pair.to, playerCtx)
+                        -- the SUCCESS reveal: `a` is the revalidated fresh
+                        -- actor of the NEW species - the one state where the
+                        -- DB re-apply's unprobed internals cannot hit a dead
+                        -- body. BEFORE the keepsFrozenUntilDone early return,
+                        -- so every success sub-path refreshes (fix-verify
+                        -- catch: the first placement sat in the FAILURE
+                        -- fallback and the common path never refreshed).
+                        refreshWorkSuitability(param, playerCtx, a)
+                        pcall(function() param:FullRecoveryHP() end)
                         if fx.keepsFrozenUntilDone and okReveal then
                             -- the prototype ends the sequence via ctx.completeOk/Abort
                             return
@@ -1836,6 +1948,11 @@ local function performEvolution(p)
                     revealActor(newActor)
                     completeOtomoActivation(newActor)
                     setFrozen(newActor, false)
+                    -- NO suitability refresh here: this is the respawn-not-
+                    -- confirmed fallback, so this body is IsValid-but-NOT
+                    -- proven to be the new species (fix-verify catch) - the
+                    -- unverified-body state the hazard model excludes. The
+                    -- resummoned pal shows its new styles after reload.
                 end
                 local cls = ""
                 pcall(function()
@@ -3525,6 +3642,11 @@ local function primedEvolve(mgr, handle, actor, param, pair, isAlpha, level, key
                 -- same benefits as player evolutions
                 applyIvBonus(param)
                 pcall(function() param:FullRecoveryHP() end)
+                -- NO suitability refresh here: the actor is despawned at this
+                -- point, and the DB re-apply is an unprobed native call that
+                -- may deref the owning actor internally (pcall-transparent
+                -- fault risk - review major). A primed-evolved wild caught
+                -- later shows its new work styles after the next reload.
                 -- rebuild the actor as the new species at the same spot
                 pcall(function()
                     mgr:SpawnCharacterByHandle(handle,
@@ -4142,10 +4264,12 @@ local function baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key, 
             end
             committed = true
             if prot then prot.swapCommitted = true end
-            -- the player's own pal: the same benefits an F2 evolution grants
+            -- the player's own pal: the same benefits an F2 evolution grants.
+            -- (No suitability refresh here: no live context object exists at
+            -- this point - the respawn path below runs it with the fresh
+            -- actor, then re-tops HP against any re-derived max.)
             applyIvBonus(param)
             pcall(function() param:FullRecoveryHP() end)
-            refreshWorkSuitability(param, nil, nil)
             -- Rollback entry, identical in shape to performEvolution's. The
             -- uid is the pal's OWNER (which is what rollbackLast matches
             -- against), not a requester - nobody asked for this one.
@@ -4201,6 +4325,9 @@ local function baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key, 
                     pcall(function() na = handle:TryGetIndividualActor() end)
                     if na and na:IsValid() then
                         refreshWorkSuitability(param, nil, na)
+                        -- re-top against a possibly re-derived max (the
+                        -- commit-time heal used the stale max)
+                        pcall(function() param:FullRecoveryHP() end)
                     end
                     announceBaseEvolution(pair, targetId, level, ownerUid)
                     -- the protection window rides onto the fresh body through
@@ -4473,7 +4600,10 @@ function Evolution.rollbackLast(playerCtx)
                     -- species/IV change (current HP may exceed the smaller
                     -- form's maximum otherwise)
                     pcall(function() p:FullRecoveryHP() end)
-                    refreshWorkSuitability(p, nil)
+                    -- no suitability refresh: no live context object exists
+                    -- here (the stale nil-ctx call was fix-verify's catch -
+                    -- it only burned the honest-line latch); a rollback's
+                    -- work styles apply after the next reload
                     reverted = true
                 end
                 break
