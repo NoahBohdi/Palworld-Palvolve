@@ -65,14 +65,20 @@ const floorOf = (s) => (floors.has(s) ? floors.get(s) : 0); // non-target = root
 let changed = true, iter = 0;
 while (changed && ++iter < 200) {
   changed = false;
+  // FULL recompute each round (fixed 2026-07-30): the min must be
+  // re-derived from CURRENT parent floors every iteration. The old
+  // only-lower update could never RAISE a child whose first estimate came
+  // from a stale root-0 parent - the first level INVERSION in the map
+  // (WeaselDragon->FairyDragon at 33 landing above FairyDragon->Water's
+  // begin at 30) left Aqua's floor at 30 instead of 33.
+  const next = new Map();
   for (const e of edges) {
     const cand = Math.max(floorOf(e.from), e.minLevel);
-    const cur = floors.get(e.to);
-    if (cur === undefined || cand < cur) {
-      // min over in-edges; a first sighting takes cand outright
-      const best = cur === undefined ? cand : Math.min(cur, cand);
-      if (best !== cur) { floors.set(e.to, best); changed = true; }
-    }
+    const cur = next.get(e.to);
+    next.set(e.to, cur === undefined ? cand : Math.min(cur, cand));
+  }
+  for (const [sp, f] of next) {
+    if (floors.get(sp) !== f) { floors.set(sp, f); changed = true; }
   }
 }
 if (iter >= 200) console.warn("WARN: floor fixpoint did not settle in 200 iterations (cyclic map?)");
