@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.8.9] - 2026-07-30 (community build, with the author's permission)
+
+Partial upstream sync: the three small fixes from DooDesch's Palvolve 1.4.1/1.4.2 that apply immediately (his work, his credit). The larger 1.4.2 features (rollback refunds and instant re-summon, the configurable workbench level, localized material names, the multiplayer unlock fix with its updated native component) are staged for a full sync build.
+
+### Fixed
+
+- Weather conditions calibrated against the game's own presets (upstream 1.4.2): `snowing` now sees the lightest snowfall state (its value sits far below the old bar), and `foggy` no longer fires on every clear night or during heavy snow - fog density alone overlaps everything, so the check now demands a dry sky and a genuinely foggy density. `raining` and `thunderstorm` were already correct.
+- Chat commands answer to `!palvolve` (upstream 1.4.2): dedicated servers intercept `/`-prefixed chat with "You are not an Admin" before any mod can see it, so `!` is now the primary form everywhere - in the command matcher, the startup banners, the help and uninstall texts in all 17 languages, and the docs. `/palvolve` still works where the game allows it (singleplayer and listen hosts). Commands also match exactly now (`/palvolvefoo` no longer triggers) and replies are delivered a tick after the chat frame so they can't be swallowed or crash on a freed sender.
+- Rollback replies on dedicated servers no longer answer twice (upstream 1.4.2): the chat hook runs on both sides of a connection, and the client's copy - which has no snapshots - would wrongly answer "no snapshot to restore"; replies now come only from the side that actually evaluated the command.
+
+### Changed
+
+- The FORK FEATURES index now documents the saddle-tech tree sync as what it is: a data-half feature with no runtime switch (PalSchema loads it before any Lua runs), removable by deleting its generated file - and the retired saddle-tech census is marked retired where the index lists its inert switch.
+
 ## [1.8.8] - 2026-07-30 (community build, with the author's permission)
 
 ### Changed

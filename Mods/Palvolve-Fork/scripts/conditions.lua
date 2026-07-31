@@ -84,9 +84,16 @@ local HP_FULL_RATE = 0.999
 local HUNGRY_RATE = 0.3
 local WELL_FED_RATE = 0.9
 local TRUST_RANK_MIN = 5      -- GetFriendshipRank threshold
-local RAIN_MIN = 0.05         -- WeatherFXSettings thresholds
-local SNOW_MIN = 0.05
-local FOG_MIN = 0.05
+-- WeatherFXSettings thresholds, calibrated against the game's own weather
+-- presets (upstream 1.4.2 probe data, ported 2026-07-30): every non-rain
+-- preset sits at exactly 0 rain (weakest rain state 0.2); the LIGHTEST of
+-- the four snowfall states sits at 0.010 (the old 0.05 bar never saw it);
+-- fog density fully overlaps other weather (fog presets 0.01-0.4, heavy
+-- snow 0.4, rain 0.1, and a clear NIGHT sky climbs past 0.06) - so foggy
+-- needs the higher bar AND a dry-sky guard, not a bare threshold.
+local RAIN_MIN = 0.05
+local SNOW_MIN = 0.005
+local FOG_MIN = 0.1
 
 -- ---------------------------------------------------------------- ue helpers
 
@@ -361,7 +368,10 @@ BOOL_EVAL.thunderstorm = function(ctx)
     return fx.EnableLightnings == true
 end
 BOOL_EVAL.foggy = function(ctx)
-    local _, sky = weatherFx(ctx)
+    -- density alone cannot express fog (see the threshold comments): require
+    -- a DRY sky so heavy snow, rain and clear-night darkness all reject
+    local fx, sky = weatherFx(ctx)
+    if fx.RainAmount > 0 or fx.SnowAmount > 0 then return false end
     return sky.WeatherSettings.ExponentialHeightFogSettings.FogDensity > FOG_MIN
 end
 

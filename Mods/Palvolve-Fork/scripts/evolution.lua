@@ -5136,9 +5136,13 @@ function Evolution.rollbackLast(playerCtx)
     -- usual window afterwards, or the base sweep can re-evolve a camp pal the
     -- player just undid. Stamped before the lock gate, like Evolution.check.
     lastManualActionAt = os.clock()
+    -- Role.ack, not Role.chat (upstream 1.4.2 fix): EnterChat runs on BOTH
+    -- sides of a dedicated connection, and the client-side run would answer
+    -- "no snapshot" against its own empty list - ack replies only where the
+    -- authority actually evaluated the command
     local function say(msg)
         Log(msg)
-        if playerCtx then Role.chat(playerCtx, msg) end
+        if playerCtx then Role.ack(playerCtx, msg) end
     end
     if lockBusy() then
         say(I18n.msg("rollbackBlocked"))
@@ -5883,10 +5887,10 @@ function Evolution.init()
                 Role.ack(senderCtx, I18n.msg("helpLine"))
             end,
         })
-        if okCmd then Log("Chat commands active: /palvolve rollback") end
+        if okCmd then Log("Chat commands active: !palvolve rollback") end
     end)
 
-    Log(string.format("Evolution core active: %s = check/confirm, chat: /palvolve rollback",
+    Log(string.format("Evolution core active: %s = check/confirm, chat: !palvolve rollback",
         Config.confirmKey))
 end
 

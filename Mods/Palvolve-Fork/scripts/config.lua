@@ -36,7 +36,8 @@ local Conditions = require("conditions")
 --   NPC-companion pals obey the same rules .............. wildLevelLimit.npcOtomo
 --   cross-species adaptations gate eggs ................. eggFilter.gateCrossAdaptations
 --   in-session work-suitability refresh at evolve ....... worksuitRefresh
---   saddle-tech census dump (devMode diagnostics) ....... techCensus
+--   saddle-tech census dump (RETIRED on build 933,
+--     switch inert - see the declaration below) ......... techCensus
 --   withdraw-to-cancel (recall aborts + refunds) ........ withdrawCancels
 --   status-page evolution list .......................... statusEvolutions.enabled
 --   Palpedia Evolutions tab ............................. palpediaEvolutions.enabled
@@ -44,6 +45,12 @@ local Conditions = require("conditions")
 --   "What's this?" pre-evolution beat + pause ........... evolveNotify.flavorLine
 --   primed-stone naming & labels ........................ stoneNames.primedNaming
 --   material costs on top of the stone .................. costs.enabled
+-- DATA-HALF feature, no runtime switch (PalSchema loads it before any Lua
+-- runs): saddle-tech tree sync - gear techs move to your map's begin
+-- levels via Mods/PalSchema/mods/Palvolve-Fork/raw/palvolve_saddletech.jsonc.
+-- To remove it, delete that file from the installed data half (and re-run
+-- tools/gen-saddletech.js after map edits to refresh it). The same
+-- data-half caveat covers the stone item names further below.
 -- The egg filter exists upstream too; the fork keeps it ON by default
 -- (eggFilter.enabled) and extends its semantics (gateCrossAdaptations
 -- above is fork-only). Everything NOT listed - rollback, the radial info,
@@ -59,7 +66,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.8.8",
+    modVersion = "1.8.9",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form

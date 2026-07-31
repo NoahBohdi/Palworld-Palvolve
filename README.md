@@ -16,7 +16,7 @@
 - **Keeps identity and progress:** every learned move carries over, even ones the new form could never learn on its own, and level, nickname, gender, passives, IVs, souls and condenser rank all stay. Alphas evolve into Alpha forms, Luckys stay Lucky.
 - **Conditional evolutions:** a pair can require day or night, water, a status effect, a location, a party member, a known move element, or a trainer-level, trust-rank or IV threshold. Greyed options name exactly what is still missing, in your game language.
 - **Web configurator:** build your own evolution tree at [palvolve.doodesch.de](https://palvolve.doodesch.de/?utm_source=github&utm_medium=readme&utm_campaign=palvolve) - rewire pairs, set levels and conditions, share it as a short link, and download the config. 17 languages.
-- **Reversible by design:** every evolution is snapshotted first, `/palvolve rollback` restores the previous form, and an aborted transformation refunds what it used.
+- **Reversible by design:** every evolution is snapshotted first, `!palvolve rollback` restores the previous form, and an aborted transformation refunds what it used.
 - **Earned, not free:** evolutions cost stones from the buildable Pal Alchemy Workbench, and eggs keep hatching base forms (configurable).
 
 ## Requirements
@@ -85,7 +85,7 @@ Everything else (pairs, levels, costs, egg filter, timings) lives in `scripts\co
 
 ## Uninstalling
 
-Run `/palvolve uninstall` in chat (single player or host) while the mod is still installed, then keep the small `PalSchema\mods\Palvolve` data folder, or run the [Save Cleaner](save-cleaner/README.md) for a world that needs nothing at all.
+Run `!palvolve uninstall` in chat (single player or host; `/palvolve` still works outside dedicated servers) while the mod is still installed, then keep the small `PalSchema\mods\Palvolve` data folder, or run the [Save Cleaner](save-cleaner/README.md) for a world that needs nothing at all.
 
 **Full guide, including recovery for a world that no longer loads: [UNINSTALL.md](UNINSTALL.md).**
 
@@ -106,7 +106,7 @@ Same cause: UE4SS or PalSchema is not active. The tell is no UE4SS output in the
 On the server **and** every client. UE4SS, PalSchema and Palvolve have to be active on both sides; a client-only install does not work.
 
 **How do I uninstall it safely? My world crashes after I remove the mod.**
-Run `/palvolve uninstall` first, then keep the `PalSchema\mods\Palvolve` data folder or run the Save Cleaner. Back up your saves first. Full steps: [UNINSTALL.md](UNINSTALL.md).
+Run `!palvolve uninstall` first, then keep the `PalSchema\mods\Palvolve` data folder or run the Save Cleaner. Back up your saves first. Full steps: [UNINSTALL.md](UNINSTALL.md).
 
 **Breeding changed, or an evolved variant will not hatch?**
 Eggs hatch base forms on purpose (this fork keeps the filter on by default; upstream turned it off in 1.3.9). Turn it off in `scripts\config.lua` if you want otherwise. The game's own special eggs - mutation eggs and the glowing WorldTree eggs - are never touched, and a pair you set `enabled = false` on no longer affects hatching either.
@@ -118,7 +118,7 @@ Palworld ties saddle and Pal Gear recipes to having CAUGHT the species, so an ev
 Evolution turns a Pal into a different Pal (Pengullet to Penking). Adaptation changes its element (Pengullet to Pengullet Lux).
 
 **How do I evolve a Pal?**
-Build the Pal Alchemy Workbench (level 10), forge an Evolution Stone from skill-fruit essences, then hold 4 and pick Evolve. `/palvolve rollback` undoes it.
+Build the Pal Alchemy Workbench (level 10), forge an Evolution Stone from skill-fruit essences, then hold 4 and pick Evolve. `!palvolve rollback` undoes it.
 
 **Compatible with other mods?**
 Known conflicts: Dynamic Pals and PalMagic. Keep every mod updated, and send your mod list if an option stays greyed out.
