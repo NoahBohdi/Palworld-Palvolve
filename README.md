@@ -1,6 +1,25 @@
-# Palvolve
+# Palvolve-Fork
 
 > Turn a captured Pal into a related form, on your terms, and keep every stat, IV and move it already learned - the evolutions Palworld never shipped.
+
+Forked from [DooDesch's Palvolve](https://github.com/DooDesch-Mods/Palworld-Palvolve), with his permission. Everything below in [Features](#features) is his - this section is what the fork adds on top.
+
+## What the fork adds
+
+- pals evo on their own when they hit the level, camp workers too
+- wild pals can evo right in front of you at low hp - you get a window to sphere it before it changes or you fight whatever it turns into
+- the wild world actually follows your evo map - underleveled wilds devolve back down the line, genders match your tree, even npc companion pals follow the rules
+- eggs cant cheat the tree - evolved forms and cross species adaptations hatch as their base, even eggs that were already sitting there when you loaded the save
+- pals cant die mid evo, and recalling one mid transformation cancels it and refunds everything
+- saddles show up in the tech tree at the level your map actually lets you get the pal, not vanilla levels
+- palpedia tab showing every evo path a species has, in game
+- "What's this? Cattiva is evolving?" in the notice feed before every evo
+- stones get primed with element essences, and all the naming flips back to stock with one switch
+- extra conditions for custom trees - evo at 1 percent hp mid fight, real weather checks, per stat IVs
+- literally everything is toggleable in config_user, one file gets you stock palvolve - the full switch index is at the top of `scripts/config.lua`
+- up to date with upstream 1.4.2 (rollback refunds, localized item names, server fixes - all DooDesch's work, credit to him)
+
+The fork installs as its own mod (`Palvolve-Fork`) and can sit next to the workshop original - enable exactly one of the two in `mods.txt`.
 
 [![Steam Workshop](https://img.shields.io/badge/Steam_Workshop-Subscribe-1b2838?logo=steam&logoColor=white)](https://steamcommunity.com/sharedfiles/filedetails/?id=3766366950)
 [![Nexus Mods](https://img.shields.io/badge/Nexus_Mods-Download-da8e35?logo=nexusmods&logoColor=white)](https://www.nexusmods.com/palworld/mods/3976)
