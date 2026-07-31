@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.9.6] - 2026-07-31 (community build, with the author's permission)
+
+### Added
+
+- **"Require Evolution Stones" joins both in-game settings pages.** It was the one switch the original mod lets you toggle from your config file that neither menu carried: the master lever that makes costed evolutions charge their stone (off = everything is free, and anything free may auto-fire). It now sits at the top of Costs & Naming on the Mod Options Framework page and the DarnMenu page alike, honestly labelled "Next launch." - the price of an evolution is computed once and remembered for the session, so a mid-session flip cannot take effect and the row does not pretend it could.
+
+### Fixed
+
+- **Material Costs no longer pretends to apply immediately.** The switch lives inside the same remembered price computation as the stone lever above, so flipping it mid-session would leave every already-priced evolution charging the old bill until relaunch. It is now a "Next launch." row like its neighbour - same behavior at startup, no more stale prices in between.
+
 ## [1.9.5] - 2026-07-31 (community build, with the author's permission)
 
 ### Added

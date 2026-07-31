@@ -52,13 +52,13 @@ local Conditions = require("conditions")
 --   primed-stone naming & labels ........................ stoneNames.primedNaming
 --   material costs on top of the stone .................. costs.enabled
 --   in-game options menu (Mod Options Framework, if it
---     is installed - 35 of the switches on this list,
+--     is installed - 36 of the switches on this list,
 --     precedence config.lua < config_user.lua < menu;
 --     rows marked "Applies at next launch." arm a hook
 --     at startup and reach the game through the cache
 --     file, see the third-layer pass at the bottom) ..... modoptions.lua
 --   in-game settings page (DarnMenu, if THAT mod is
---     installed - the same 35 switches on a second
+--     installed - the same 36 switches on a second
 --     menu, rendered from the same row table; both
 --     menus merge their CHANGED KEYS into the ONE
 --     options cache above, so the last Apply OF A KEY
@@ -86,7 +86,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.5",
+    modVersion = "1.9.6",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -2215,6 +2215,7 @@ do
                 ["palpediaEvolutions.toggleKey"]      = "k",
                 ["palpediaEvolutions.textScale"]      = { 0.4, 1.5, false },
                 ["statusEvolutions.enabled"]          = "b",
+                ["requireStone"]                      = "b",
                 ["costs.enabled"]                     = "b",
                 ["stoneNames.primedNaming"]           = "b",
                 ["worksuitRefresh"]                   = "b",

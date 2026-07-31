@@ -44,7 +44,7 @@ local ModOptions = {}
 local MOD_NAME = "Palvolve"
 local SCHEMA_ID = "Palvolve-Fork"     -- stable forever: it names the framework's
                                       -- settings file (<id>.ini)
-local SCHEMA_VERSION = 190            -- integer, tracks Config.modVersion 1.9.0.
+local SCHEMA_VERSION = 196            -- integer, tracks Config.modVersion 1.9.6.
                                       -- PURELY INFORMATIONAL: the framework
                                       -- writes it into a comment line at the top
                                       -- of <id>.ini and never reads or compares
@@ -287,9 +287,23 @@ local ROWS = {
 
     { key = "section.costs", type = "section", label = "Costs & Naming" },
     {
+        -- RESTART, even though the flag itself is only read at price time:
+        -- Costs.resolve memoizes each price list into resolveCache and reads
+        -- Config.requireStone INSIDE that cached computation, so a live flip
+        -- would keep serving prices built under the old answer - and the
+        -- auto-evolve free-set derives from resolve too, so a stale list also
+        -- decides what may auto-fire.
+        key = "requireStone", type = "boolean", default = true,
+        mode = "restart", label = "Require Evolution Stones",
+        desc = "Next launch. Evolutions charge their stone cost.",
+    },
+    {
+        -- restart for the same reason as requireStone: read inside
+        -- Costs.resolve's memoized body, and nothing clears resolveCache
+        -- mid-session - a live flip would serve stale price lists.
         key = "costs.enabled", type = "boolean", default = false,
-        mode = "live", label = "Material Costs",
-        desc = "Charges drop-table materials on top of the stone.",
+        mode = "restart", label = "Material Costs",
+        desc = "Next launch. Charges materials on top of the stone.",
     },
     {
         key = "stoneNames.primedNaming", type = "boolean", default = true,
@@ -541,7 +555,7 @@ end
 -- else in it is carried through untouched. Both menus go through this one path,
 -- which is the whole point - each of them only ever knows about its OWN Apply,
 -- so a writer that replaced the file would silently revert every key the other
--- menu had put in it (and, on the MOF side, re-assert 35 stale values on every
+-- menu had put in it (and, on the MOF side, re-assert 36 stale values on every
 -- Apply of one). Read -> overlay -> write, in that order, every time.
 local function writeCache(changes)
     local dir = Config.userDir
@@ -935,7 +949,7 @@ end
 
 -- The last set of values the FRAMEWORK delivered, coerced. sync() hands us the
 -- whole stored settings table at every Apply, not the keys the player touched,
--- so without this there is no way to tell an edit from the 34 rows that came
+-- so without this there is no way to tell an edit from the 35 rows that came
 -- along for the ride - and re-asserting all of them would revert whatever the
 -- OTHER menu had changed since. nil until the registration callback seeds it.
 local lastDelivered = nil
@@ -976,7 +990,7 @@ end
 -- The framework's Apply. THE deliberate act.
 --
 -- DELTA, NOT THE WHOLE SET. The framework's stored settings are its own
--- complete copy of all 35 rows; applying them wholesale would re-assert every
+-- complete copy of all 36 rows; applying them wholesale would re-assert every
 -- key at every Apply, so a row the player changed on the DarnMenu settings page
 -- ten seconds ago - and did not touch here - would be silently reverted by an
 -- Apply of something unrelated. Only the keys that differ from the last
@@ -1138,7 +1152,7 @@ function ModOptions.init()
         -- launch with the framework installed and no <id>.ini yet, `settings`
         -- is just defaults + the seed WE handed it - and the seed has already
         -- been snapped and clamped. Writing that would pin the rewritten values
-        -- above config_user.lua forever, for all 35 keys, without the player
+        -- above config_user.lua forever, for all 36 keys, without the player
         -- ever opening the menu. So: measure every delivered value against what
         -- "no player choice yet" looks like (our seed for the row, else the
         -- row's shipped default) and only write when something differs, which

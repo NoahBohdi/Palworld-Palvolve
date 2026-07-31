@@ -1,7 +1,7 @@
 -- Palvolve in-game settings page: the DarnMenu consumer side.
 --
 -- THE SECOND MENU ONTO THE SAME SWITCHES. modoptions.lua publishes the fork's
--- 35 settings to the Mod Options Framework; this file publishes THE SAME ROWS
+-- 36 settings to the Mod Options Framework; this file publishes THE SAME ROWS
 -- to DarnMenu's ESC -> Mod Options page. One row table (modoptions.lua's ROWS),
 -- two renderers, and - the part that matters - ONE store: options_cache.lua.
 -- Nothing here is a second source of truth for anything.
@@ -623,7 +623,7 @@ end
 -- The mapping:
 --   section  -> a DarnMenu SECTION (its header is a collapsible button, which
 --               is exactly what our section markers mean; the alternative -
---               subtitle rows inside one giant section - would give 35 controls
+--               subtitle rows inside one giant section - would give 36 controls
 --               one unbroken scroll and no way to fold a group away)
 --   boolean  -> bool
 --   integer  -> number, integer = true, min/max, step when the build has the
@@ -717,7 +717,7 @@ local function buildSchema()
     -- dependsOn LAST, so it can only ever name a row that survived the pass
     -- above. A parent that was dropped (or is somehow not a bool) costs its
     -- children their grey-out, never the page: one bad field here would take
-    -- all 35 controls down with it.
+    -- all 36 controls down with it.
     for key, parent in pairs(DEPENDS) do
         local opt, target = emitted[key], emitted[parent]
         if opt ~= nil and target ~= nil and target.kind == "bool" then

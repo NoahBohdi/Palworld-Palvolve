@@ -59,7 +59,7 @@ if not Role.isDedicated() then
     if not okOpts then Log("in-game options: " .. tostring(errOpts)) end
 end
 
--- In-game settings page (DarnMenu): the SECOND menu onto the same 35 settings,
+-- In-game settings page (DarnMenu): the SECOND menu onto the same 36 settings,
 -- for players who have that mod rather than the options framework (or both).
 -- Registers by writing two files into <UE4SS Mods>/shared/ and then polls the
 -- file DarnMenu's Apply writes, off the pump modoptions.lua already owns - no
