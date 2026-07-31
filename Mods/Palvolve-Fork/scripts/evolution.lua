@@ -16,6 +16,17 @@ local Authority = require("authority")
 local NetChannel = require("netchannel")
 local ServerCheck = require("servercheck")
 
+-- In-game options (Mod Options Framework). Its generation check has to ride an
+-- event we ALREADY own - the framework's API forbids a watcher loop for it and
+-- the house rules forbid a new LoopAsync - so ModOptions.pump() sits at the top
+-- of the three pollers below. Optional module, loaded defensively: a missing or
+-- broken modoptions.lua must not cost the core a single feature.
+local ModOptions
+do
+    local okMO, mo = pcall(require, "modoptions")
+    ModOptions = (okMO and type(mo) == "table") and mo or nil
+end
+
 local Evolution = {}
 
 local MOD_NAME = "Palvolve"
@@ -3836,6 +3847,10 @@ end
 local autoAttemptAt = {} -- individualKey -> { t, id, tries }
 
 local function autoEvolveTick()
+    -- in-game options: pure-Lua generation check, self-throttled to ~2s, before
+    -- any gameplay work. One of SEVERAL independent drivers - this one is armed
+    -- only while autoEvolve.enabled, itself a row in that menu (modoptions.lua)
+    if ModOptions then pcall(ModOptions.pump) end
     local cfg = Config.autoEvolve or {}
     if ServerCheck.blocked() then return end
     if lockBusy() then return end
@@ -4556,6 +4571,11 @@ end
 -- won its primed roll.
 -- Returns "nopawns" so the arming loop can back off on an empty server.
 local function primedTick()
+    -- in-game options first: pure Lua, self-throttled, and it must not be
+    -- skipped by the busy/watchdog returns below. One of SEVERAL independent
+    -- drivers - this one needs authority AND primedPals.enabled, both of which
+    -- can leave it unarmed (modoptions.lua)
+    if ModOptions then pcall(ModOptions.pump) end
     if primedBusyAt then
         -- watchdog: a dropped callback must not kill the feature for the
         -- session (the player path has lockBusy for the same reason)
@@ -5210,6 +5230,12 @@ end
 -- is launched per sweep.
 -- Returns "noplayers" so the arming loop can back off on an empty server.
 local function baseEvolveTick()
+    -- in-game options first, same reasoning as the other pollers. One of
+    -- SEVERAL independent drivers - this one needs authority AND
+    -- autoEvolve.basePals, so it too can be unarmed. Free on a dedicated
+    -- server: the menu is never registered there, so pump returns at its
+    -- first line (modoptions.lua)
+    if ModOptions then pcall(ModOptions.pump) end
     if baseBusyAt then
         -- watchdog: a dropped callback must not kill the feature for the
         -- session (primedTick and lockBusy exist for the same reason)
@@ -5649,6 +5675,20 @@ function Evolution.init()
     if not Role.isDedicated() then
         local lastPress = 0
         RegisterKeyBind(Key[Config.confirmKey], function()
+            -- options sync, FIRST and before every early return below: pump has
+            -- several independent drivers because any single one can be
+            -- config-disabled (the three pollers all are), and this handler is
+            -- armed on every non-dedicated session no matter what the menu
+            -- says. Rate-limited inside, pure Lua, pcall'd - it can neither
+            -- cost this press anything nor break it.
+            if ModOptions then pcall(ModOptions.pump) end
+            -- the options menu is capturing a key for a rebind: this is the
+            -- framework's GLOBAL capture flag, true while ANY mod's keybind row
+            -- is capturing - not only ours - which is exactly what we want,
+            -- since the press belongs to whoever is rebinding until they pick
+            -- or cancel (one shared-variable read, no timer - the framework's
+            -- documented guard for a shared key)
+            if ModOptions and ModOptions.captureActive() then return end
             local now = os.clock()
             if (now - lastPress) < Config.debounceSeconds then return end
             lastPress = now

@@ -46,6 +46,12 @@ local Conditions = require("conditions")
 --   "What's this?" pre-evolution beat + pause ........... evolveNotify.flavorLine
 --   primed-stone naming & labels ........................ stoneNames.primedNaming
 --   material costs on top of the stone .................. costs.enabled
+--   in-game options menu (Mod Options Framework, if it
+--     is installed - 34 of the switches on this list,
+--     precedence config.lua < config_user.lua < menu;
+--     rows marked "Applies at next launch." arm a hook
+--     at startup and reach the game through the cache
+--     file, see the third-layer pass at the bottom) .... modoptions.lua
 -- DATA-HALF feature, no runtime switch (PalSchema loads it before any Lua
 -- runs): saddle-tech tree sync - gear techs move to your map's begin
 -- levels via Mods/PalSchema/mods/Palvolve-Fork/raw/palvolve_saddletech.jsonc.
@@ -67,7 +73,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.0",
+    modVersion = "1.9.1",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -1858,6 +1864,16 @@ end
 local userNamedStones = {}
 Config.stoneNames.userNamed = userNamedStones
 
+-- The mod's own folder under the game's Saved tree. ONE definition: the user
+-- overlay below, the in-game options cache further down and modoptions.lua's
+-- writer all hang off it, so a layout change can never move only half of them.
+-- nil when the environment has no LOCALAPPDATA (every caller falls back).
+Config.userDir = (function()
+    local localAppData = os.getenv("LOCALAPPDATA")
+    if not localAppData then return nil end
+    return localAppData .. "\\Pal\\Saved\\Palvolve"
+end)()
+
 -- Optional user overlay: the configurator at palvolve.doodesch.de generates
 -- a config_user.lua. It replaces the pair map wholesale and merges a
 -- whitelist of globals. Preferred location (identical on every PC, works for
@@ -1865,9 +1881,8 @@ Config.stoneNames.userNamed = userNamedStones
 --   %LocalAppData%\Pal\Saved\Palvolve\config_user.lua
 -- Fallback: next to this file. Mod updates never touch the user file.
 local function loadUserConfig()
-    local localAppData = os.getenv("LOCALAPPDATA")
-    if localAppData then
-        local dir = localAppData .. "\\Pal\\Saved\\Palvolve"
+    local dir = Config.userDir
+    if dir then
         local path = dir .. "\\config_user.lua"
         local chunk = loadfile(path)
         if chunk then
@@ -2068,8 +2083,158 @@ if user then
     print(string.format("[Palvolve] user config loaded (%d pairs, %s)\n", #Config.map, tostring(userSource)))
 end
 
--- Presentation preset resolution: runs AFTER the defaults and the user merge
--- so a config_user primedNaming flip takes effect, and never overwrites a
+-- ===================== In-game options (third layer) =======================
+-- Precedence, lowest to highest:
+--   config.lua defaults  <-  config_user.lua  <-  in-game options (top)
+--
+-- The Mod Options Framework publishes its values ASYNCHRONOUSLY, a second or
+-- more after this file has finished loading, so the menu cannot be read from
+-- here. modoptions.lua therefore mirrors every applied value into
+-- options_cache.lua beside config_user.lua, and THIS pass is what makes those
+-- values real - which is exactly what "Applies at next launch." means on a
+-- menu row. Live rows are written straight into this table at Apply time and
+-- ride the cache only to survive the restart.
+--
+-- Position is load-bearing: AFTER the user merge (the menu is the newer, more
+-- deliberate intent and must win over a file the player edited once) and
+-- BEFORE the preset resolution below (a primedNaming flip from the menu has to
+-- reach that pass exactly like a config_user one).
+--
+-- The cache is a file on disk like any other and is never trusted: whitelisted
+-- keys only, each coerced and clamped in the same style as the user merge, and
+-- a key is only written when config.lua already declares it (no invented
+-- settings, no invented subtables). The list mirrors modoptions.lua's ROWS -
+-- it cannot import them (modoptions requires THIS file), so a key added there
+-- and not here simply never survives a restart; it still applies live.
+--
+-- ONE pcall around the WHOLE pass, not just around the load. The cache is an
+-- executable Lua file: a corrupt or hostile copy can return a perfectly valid
+-- table whose metatable throws on __index, and every cache[key] read below
+-- would then raise INSIDE require("config") - which is the first thing every
+-- module does, so it would take the entire mod down at startup. Anything that
+-- goes wrong in here costs the in-game options layer one log line and nothing
+-- else; config.lua's own defaults and config_user.lua still stand.
+do
+    local okLayer, errLayer = pcall(function()
+        local cache = nil
+        if Config.userDir then
+            -- loadfile answers nil on a missing OR malformed file and never raises,
+            -- and the chunk itself is pcall'd: a corrupted cache is simply ignored
+            local chunk = loadfile(Config.userDir .. "\\options_cache.lua")
+            if chunk then
+                local okChunk, result = pcall(chunk)
+                if okChunk and type(result) == "table" then cache = result end
+            end
+        end
+        if cache then
+            -- "b" = boolean; { min, max, isInt } = number, clamped (floored when
+            -- isInt); { "enum", ... } = one of the listed strings; "k" = a UE4SS
+            -- key NAME, which must exist in the live Key table - RegisterKeyBind
+            -- is handed Key[name] unguarded, so a bogus name here would take a
+            -- module's whole init with it.
+            local RULES = {
+                ["autoEvolve.enabled"]                = "b",
+                ["autoEvolve.basePals"]               = "b",
+                ["autoEvolve.cooldownSeconds"]        = { 0, 600, true },
+                ["withdrawCancels"]                   = "b",
+                ["unlockCatchTech"]                   = "b",
+                ["evolveProtection.enabled"]          = "b",
+                ["confirmKey"]                        = "k",
+                ["primedPals.enabled"]                = "b",
+                ["primedPals.chance"]                 = { 0, 100, true },
+                ["primedPals.hpThreshold"]            = { 0.05, 1.0, false },
+                ["primedPals.telegraphMs"]            = { 400, 10000, true },
+                ["wildLevelLimit.enabled"]            = "b",
+                ["wildLevelLimit.mode"]               = { "enum", "devolve", "levelFloor" },
+                ["wildLevelLimit.genderFaithful"]     = "b",
+                ["wildLevelLimit.npcOtomo"]           = "b",
+                ["wildLevelLimit.exemptAlphas"]       = "b",
+                ["wildLevelLimit.includeAdaptations"] = "b",
+                ["eggFilter.enabled"]                 = "b",
+                ["eggFilter.gateCrossAdaptations"]    = "b",
+                ["evolveNotify.enabled"]              = "b",
+                ["evolveNotify.chatFallback"]         = "b",
+                ["evolveNotify.flavorLine"]           = "b",
+                ["evolveNotify.flavorLeadMs"]         = { 0, 5000, true },
+                ["finale.style"]                      = { "enum", "layered", "legacy" },
+                ["digimon.elementColors"]             = "b",
+                ["palpediaEvolutions.enabled"]        = "b",
+                ["palpediaEvolutions.toggleKey"]      = "k",
+                ["palpediaEvolutions.textScale"]      = { 0.4, 1.5, false },
+                ["statusEvolutions.enabled"]          = "b",
+                ["costs.enabled"]                     = "b",
+                ["stoneNames.primedNaming"]           = "b",
+                ["worksuitRefresh"]                   = "b",
+                ["techLevelCap"]                      = { 1, 100, true },
+                ["devMode"]                           = "b",
+            }
+            -- dotted key -> (owning table, final key); nil unless every parent AND
+            -- the leaf already exist
+            local function slotOf(path)
+                local t, last = Config, nil
+                for part in path:gmatch("[^.]+") do
+                    if last ~= nil then
+                        t = t[last]
+                        if type(t) ~= "table" then return nil end
+                    end
+                    last = part
+                end
+                if last == nil or t[last] == nil then return nil end
+                return t, last
+            end
+            local applied, rejected = 0, 0
+            for key, rule in pairs(RULES) do
+                local raw = cache[key]
+                if raw ~= nil then
+                    local value = nil
+                    if rule == "b" then
+                        if type(raw) == "boolean" then value = raw end
+                    elseif rule == "k" then
+                        -- pcall'd: Key may not exist at all on some builds, and an
+                        -- unusable name must leave the default standing
+                        local okKey, code = pcall(function() return Key[raw] end)
+                        if type(raw) == "string" and okKey and type(code) == "number" then
+                            value = raw
+                        end
+                    elseif rule[1] == "enum" then
+                        for i = 2, #rule do
+                            if raw == rule[i] then value = raw end
+                        end
+                    else
+                        local n = tonumber(raw)
+                        if n and n == n and n ~= math.huge and n ~= -math.huge then
+                            if rule[3] then n = math.floor(n) end
+                            if n < rule[1] then n = rule[1] end
+                            if n > rule[2] then n = rule[2] end
+                            value = n
+                        end
+                    end
+                    local t, last = nil, nil
+                    if value ~= nil then t, last = slotOf(key) end
+                    if t ~= nil then
+                        t[last] = value
+                        applied = applied + 1
+                    else
+                        rejected = rejected + 1
+                    end
+                end
+            end
+            print(string.format(
+                "[Palvolve] in-game options applied (%d values%s)\n",
+                applied,
+                rejected > 0 and string.format(", %d rejected", rejected) or ""))
+        end
+    end)
+    if not okLayer then
+        print(string.format(
+            "[Palvolve] in-game options layer skipped (%s)\n",
+            tostring(errLayer)))
+    end
+end
+
+-- Presentation preset resolution: runs AFTER the defaults, the user merge and
+-- the in-game options layer, so a primedNaming flip from EITHER source takes
+-- effect (that ordering is why the cache pass sits above), and never overwrites a
 -- name string the user set explicitly (userNamedStones). costs.lua and the
 -- prompt surfaces only ever read stoneNames.evolution/adaptation, so the
 -- whole preset collapses to these two strings plus the kind-tag branch in

@@ -42,6 +42,23 @@ do
     if not okTech then Log("tech level: " .. tostring(errTech)) end
 end
 
+-- In-game options (Mod Options Framework): publishes the settings schema and
+-- applies whatever the framework has saved. OPTIONAL - without the framework
+-- installed this logs one line and config.lua/config_user.lua keep deciding
+-- everything. Registered EARLY on purpose: the framework answers inside a
+-- finite ~3.85s startup window it owns, and that window should start as soon
+-- as the config exists. The answer therefore always lands AFTER this whole
+-- file has run, which is why hook-arming options ride the options cache into
+-- the next launch instead (see the third layer in config.lua).
+-- Behind the UI gate like every other menu-touching module: the framework
+-- draws itself into the ESC menu, so headless there is nothing to open, no
+-- one to open it, and no reason to pay for the registration ladder or the
+-- shared-variable traffic.
+if not Role.isDedicated() then
+    local okOpts, errOpts = pcall(function() require("modoptions").init() end)
+    if not okOpts then Log("in-game options: " .. tostring(errOpts)) end
+end
+
 -- Evolution core
 local Evolution = nil
 local okCore, errCore = pcall(function()

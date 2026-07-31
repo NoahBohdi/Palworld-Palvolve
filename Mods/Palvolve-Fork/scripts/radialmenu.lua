@@ -34,6 +34,16 @@
 local Config = require("config")
 local I18n = require("i18n")
 
+-- In-game options (Mod Options Framework), loaded defensively exactly as
+-- evolution.lua does it: a missing or broken modoptions.lua must not cost the
+-- wheel anything. Opening the wheel is one of the pump's always-armed drivers -
+-- see the hook below.
+local ModOptions
+do
+    local okMO, mo = pcall(require, "modoptions")
+    ModOptions = (okMO and type(mo) == "table") and mo or nil
+end
+
 local RadialMenu = {}
 
 local function Log(msg)
@@ -598,6 +608,13 @@ function RadialMenu.init(evolutionApi)
             -- injection defers one tick so the open flow has settled
             path = MENU_WBP .. ":CreatePlayerActionMenu",
             fn = function(self)
+                -- in-game options sync, at the cheapest per-open point we own.
+                -- The pump has several independent drivers because any single
+                -- one can be config-disabled (all three evolution.lua pollers
+                -- are), while opening the wheel is armed on every non-dedicated
+                -- session. Pure Lua, self-throttled to ~2s, pcall'd: it cannot
+                -- delay or break the wheel build below (modoptions.lua)
+                if ModOptions then pcall(ModOptions.pump) end
                 -- capture the UObject NOW: hook params are only valid during
                 -- the callback, the deferred injection then uses the object
                 local menu = nil
