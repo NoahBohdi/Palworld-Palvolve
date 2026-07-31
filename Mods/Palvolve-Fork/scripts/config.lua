@@ -73,7 +73,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.1",
+    modVersion = "1.9.2",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form

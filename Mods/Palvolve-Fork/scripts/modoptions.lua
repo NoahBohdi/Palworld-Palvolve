@@ -30,7 +30,7 @@
 -- handed the framework as a seed - is mirrored into options_cache.lua beside
 -- config_user.lua, and config.lua reads it as its top layer on the next launch:
 --   config.lua defaults  <-  config_user.lua  <-  in-game options (top)
--- That, and nothing else, is what "Applies at next launch." on a row means.
+-- That, and nothing else, is what "Next launch." on a row means.
 --
 -- AUTHORITY. Options are LOCAL, per-client and carry zero authority: the
 -- framework's file is a UI file, never multiplayer truth. Host-only rows say
@@ -89,38 +89,33 @@ local ROWS = {
     {
         key = "autoEvolve.enabled", type = "boolean", default = true,
         mode = "restart", label = "Auto-Evolve",
-        desc = "Applies at next launch. Free evolutions fire on their own for"
-            .. " your summoned pal - no radial pick, no confirm key. Costed"
-            .. " pairs never auto-fire.",
+        desc = "Next launch. Your summoned pal takes free evolutions on its"
+            .. " own, no confirm key. Costed pairs never auto-fire.",
     },
     {
         key = "autoEvolve.basePals", type = "boolean", default = true,
         mode = "restart", label = "Base Workers Auto-Evolve",
-        desc = "Applies at next launch. Host only. Camp workers transform on"
-            .. " the spot when they reach the level of a free, condition-less"
-            .. " pair.",
+        desc = "Next launch. Host only. Camp workers transform on the spot"
+            .. " at the level of a free, condition-less pair.",
     },
     {
         key = "autoEvolve.cooldownSeconds", type = "integer", default = 30,
         minimum = 0, maximum = 600, step = 5,
         mode = "live", label = "Auto-Evolve Cooldown (s)",
-        desc = "Spacing between auto-evolve attempts on the same pal. Kept"
-            .. " above the worst-case presentation length so chained free"
-            .. " evolutions cannot overlap.",
+        desc = "Spacing between attempts on the same pal. The default clears"
+            .. " the longest sequence, so evolutions cannot overlap.",
     },
     {
         key = "withdrawCancels", type = "boolean", default = true,
         mode = "live", label = "Withdraw Cancels Evolution",
-        desc = "Recalling a pal during the dissolve aborts the evolution and"
-            .. " refunds the stone and materials. Single player and co-op"
-            .. " host only.",
+        desc = "Recalling a pal mid-dissolve aborts it and refunds the stone"
+            .. " and materials. Single player and co-op host only.",
     },
     {
         key = "unlockCatchTech", type = "boolean", default = true,
         mode = "live", label = "Unlock Catch Techs",
-        desc = "An evolution unlocks the target species' catch-gated"
-            .. " technologies (saddle, Pal gear), the way capturing one"
-            .. " would.",
+        desc = "Evolving unlocks the new species' catch-gated technologies"
+            .. " (saddle, Pal gear), just as capturing one would.",
     },
     {
         key = "evolveProtection.enabled", type = "boolean", default = true,
@@ -131,25 +126,23 @@ local ROWS = {
     {
         key = "confirmKey", type = "keybind", default = "F2",
         mode = "restart", label = "Confirm Key",
-        desc = "Applies at next launch. First press checks and announces the"
-            .. " evolution, second press confirms it.",
+        desc = "Next launch. First press checks and announces the evolution,"
+            .. " second press confirms it.",
     },
 
     { key = "section.wild", type = "section", label = "Wild World" },
     {
         key = "primedPals.enabled", type = "boolean", default = true,
         mode = "restart", label = "Primed Pals",
-        desc = "Applies at next launch. Host only. A wild pal that already"
-            .. " meets an evolution's level can be PRIMED: drop its HP in a"
-            .. " fight and it evolves.",
+        desc = "Next launch. Host only. A wild pal at an evolution's level"
+            .. " may be primed: drop its HP in a fight and it evolves.",
     },
     {
         key = "primedPals.chance", type = "integer", default = 10,
         minimum = 0, maximum = 100, step = 1,
         mode = "live", label = "Primed Chance (%)",
-        desc = "Host only. Percent of eligible wild pals that are primed. The"
-            .. " roll is deterministic per pal, so a primed one stays primed"
-            .. " across save and load.",
+        desc = "Host only. Share of eligible wild pals that are primed. The"
+            .. " roll is fixed per pal and survives save and load.",
     },
     {
         key = "primedPals.hpThreshold", type = "number", default = 0.35,
@@ -161,16 +154,14 @@ local ROWS = {
         key = "primedPals.telegraphMs", type = "integer", default = 1800,
         minimum = 400, maximum = 10000, step = 100,
         mode = "live", label = "Primed Telegraph (ms)",
-        desc = "Host only. Catch window before the swap: sphere the pal now and"
-            .. " you catch the UN-evolved form; let it finish and you face the"
-            .. " evolved one.",
+        desc = "Host only. Catch window before the swap: sphere it now for the"
+            .. " UN-evolved form, or wait and face the evolved one.",
     },
     {
         key = "wildLevelLimit.enabled", type = "boolean", default = true,
         mode = "restart", label = "Wild Level Limit",
-        desc = "Applies at next launch. Host only. A wild pal that rolled a"
-            .. " species its level could not have reached is rewritten before"
-            .. " the actor exists.",
+        desc = "Next launch. Host only. A wild pal that rolled a species too"
+            .. " advanced for its level is fixed before it spawns.",
     },
     {
         key = "wildLevelLimit.mode", type = "enum", default = "devolve",
@@ -179,83 +170,73 @@ local ROWS = {
             { value = "levelFloor", label = "Raise the level instead" },
         },
         mode = "restart", label = "Wild Limit Mode",
-        desc = "Applies at next launch. Host only. Spawn the chain stage the"
-            .. " rolled level allows, or keep the species and raise the level"
-            .. " to that species' floor.",
+        desc = "Next launch. Host only. Spawn the stage its level allows, or"
+            .. " keep the species and raise the level to its floor.",
     },
     {
         key = "wildLevelLimit.genderFaithful", type = "boolean", default = true,
         mode = "restart", label = "Gender-Faithful Spawns",
-        desc = "Applies at next launch. Host only. A species every one of"
-            .. " whose ancestry paths demands one gender only spawns wild as"
-            .. " that gender.",
+        desc = "Next launch. Host only. A species whose every ancestry path"
+            .. " demands one gender spawns wild only as that gender.",
     },
     {
         key = "wildLevelLimit.npcOtomo", type = "boolean", default = true,
         mode = "restart", label = "Apply to NPC Pals",
-        desc = "Applies at next launch. Host only. Guards', merchants' and"
-            .. " faction NPCs' pals obey the same floors and gender rules."
-            .. " Story NPCs are exempt.",
+        desc = "Next launch. Host only. Guard, merchant and faction pals obey"
+            .. " the same floors and gender rules. Story NPCs exempt.",
     },
     {
         key = "wildLevelLimit.exemptAlphas", type = "boolean", default = true,
         mode = "restart", label = "Exempt Alphas",
-        desc = "Applies at next launch. Host only. Field bosses keep whatever"
-            .. " the game rolled for them.",
+        desc = "Next launch. Host only. Field bosses keep whatever the game"
+            .. " rolled for them.",
     },
     {
         key = "wildLevelLimit.includeAdaptations", type = "boolean",
         default = true, mode = "restart", label = "Include Adaptations",
-        desc = "Applies at next launch. Host only. Adaptation parents gate"
-            .. " wild spawns like evolution parents do. Funchain links never"
-            .. " gate either way.",
+        desc = "Next launch. Host only. Adaptations gate wild spawns like"
+            .. " evolutions do. Funchain links never gate either way.",
     },
 
     { key = "section.eggs", type = "section", label = "Eggs" },
     {
         key = "eggFilter.enabled", type = "boolean", default = true,
         mode = "restart", label = "Egg Filter",
-        desc = "Applies at next launch. Host only. Eggs only ever hatch base"
-            .. " forms - an evolved form is normalized back to its base"
-            .. " species while hatching.",
+        desc = "Next launch. Host only. Eggs only ever hatch base forms; an"
+            .. " evolved one is turned back into its base species.",
     },
     {
         key = "eggFilter.gateCrossAdaptations", type = "boolean", default = true,
         mode = "restart", label = "Gate Cross-Species Adaptations",
-        desc = "Applies at next launch. Host only. An adaptation that changes"
-            .. " species gates eggs like an evolution; same-species element"
-            .. " variants stay exempt.",
+        desc = "Next launch. Host only. An adaptation that changes species"
+            .. " gates eggs; same-species element variants stay exempt.",
     },
 
     { key = "section.prompts", type = "section", label = "Prompts" },
     {
         key = "evolveNotify.enabled", type = "boolean", default = true,
         mode = "live", label = "Evolution Prompts",
-        desc = "Your own pals announce their evolution in the game's notice"
-            .. " feed. Wild and primed evolutions stay silent - those pals are"
-            .. " not yours.",
+        desc = "Only your own pals announce their evolution in the game's"
+            .. " notice feed. Wild and primed ones stay silent.",
     },
     {
         key = "evolveNotify.chatFallback", type = "boolean", default = true,
         mode = "live", label = "Chat Line Backup",
-        desc = "Send a private chat line alongside the notice. A mod cannot"
-            .. " observe whether the notice was drawn, so this is what"
-            .. " guarantees you are told.",
+        desc = "A private chat line beside the notice. A mod cannot tell"
+            .. " whether the notice appeared, so this is the guarantee.",
     },
     {
         key = "evolveNotify.flavorLine", type = "boolean", default = true,
         mode = "live", label = "Pre-Evolution Beat",
         desc = "The anime beat: \"What's this? <name> is evolving?\" lands"
-            .. " first and the transformation follows after the lead time"
-            .. " below.",
+            .. " before the transformation, by the lead time below.",
     },
     {
         key = "evolveNotify.flavorLeadMs", type = "integer", default = 1500,
         minimum = 0, maximum = 5000, step = 100,
         mode = "live", label = "Beat Lead Time (ms)",
-        desc = "Pause between that line and the start of the sequence. The pal"
-            .. " keeps acting normally through it. 0 keeps the line and starts"
-            .. " immediately.",
+        desc = "Pause between that line and the evolution. The pal acts"
+            .. " normally through it; 0 keeps the line but no pause.",
     },
 
     { key = "section.presentation", type = "section", label = "Presentation" },
@@ -271,24 +252,22 @@ local ROWS = {
     {
         key = "digimon.elementColors", type = "boolean", default = true,
         mode = "live", label = "Element Colors",
-        desc = "Tint the bursts and glow with the pals' elements (dissolve"
-            .. " uses the old form, reveal the target). Off drops the layered"
-            .. " finale's element layer.",
+        desc = "Tint bursts and glow with the pals' elements: old form on"
+            .. " dissolve, new at reveal. Off drops the element layer.",
     },
 
     { key = "section.menus", type = "section", label = "Menus" },
     {
         key = "palpediaEvolutions.enabled", type = "boolean", default = true,
         mode = "restart", label = "Palpedia Evolutions Tab",
-        desc = "Applies at next launch. An Evolutions tab beside the Palpedia's"
-            .. " Stats/Habitat tabs lists what a species evolves into and what"
-            .. " each target needs.",
+        desc = "Next launch. A tab beside Stats and Habitat lists what a"
+            .. " species evolves into and what each target needs.",
     },
     {
         key = "palpediaEvolutions.toggleKey", type = "keybind", default = "V",
         mode = "restart", label = "Palpedia Tab Key",
-        desc = "Applies at next launch. Keyboard shortcut for that tab; it"
-            .. " acts only while the Palpedia is open.",
+        desc = "Next launch. Toggles the Evolutions tab; it acts only while"
+            .. " the Palpedia is open.",
     },
     {
         key = "palpediaEvolutions.textScale", type = "number", default = 0.8,
@@ -300,42 +279,37 @@ local ROWS = {
     {
         key = "statusEvolutions.enabled", type = "boolean", default = false,
         mode = "restart", label = "Status Page Evolutions",
-        desc = "Applies at next launch. Also print the evolution list on the"
-            .. " pal detail overlay and the Party tab. Superseded by the"
-            .. " Palpedia tab.",
+        desc = "Next launch. Also lists evolutions on the pal detail overlay"
+            .. " and the Party tab. Superseded by the Palpedia tab.",
     },
 
     { key = "section.costs", type = "section", label = "Costs & Naming" },
     {
         key = "costs.enabled", type = "boolean", default = false,
         mode = "live", label = "Material Costs",
-        desc = "Charge materials derived from drop tables on top of the stone."
-            .. " Off by default - the stone and essence chain already carries"
-            .. " the price.",
+        desc = "Charge drop-table materials on top of the stone. Off by"
+            .. " default: the stone and essence chain is already the price.",
     },
     {
         key = "stoneNames.primedNaming", type = "boolean", default = true,
         mode = "restart", label = "Primed Stone Naming",
-        desc = "Applies at next launch. Name the stones for the primed economy"
-            .. " (Unprimed / Primed Evolution Stone). Off restores the classic"
-            .. " upstream names.",
+        desc = "Next launch. Stones become Unprimed / Primed Evolution Stone."
+            .. " Off restores the classic names.",
     },
 
     { key = "section.advanced", type = "section", label = "Advanced" },
     {
         key = "worksuitRefresh", type = "boolean", default = true,
         mode = "live", label = "Work Suitability Refresh",
-        desc = "Rebuild a pal's work-style ranks in place at the species swap"
-            .. " instead of waiting for the next world load. The save is never"
-            .. " affected either way.",
+        desc = "Update a pal's work ranks at the species swap instead of at"
+            .. " the next world load. The save is unaffected.",
     },
     {
         key = "techLevelCap", type = "integer", default = 10,
         minimum = 1, maximum = 100, step = 1,
         mode = "restart", label = "Workbench Unlock Level",
-        desc = "Applies at next launch. Technology stage the Pal Alchemy"
-            .. " Workbench unlocks at. Game data, so the stage itself shows one"
-            .. " launch later.",
+        desc = "Next launch. Technology stage the Pal Alchemy Workbench"
+            .. " unlocks at. The stage shown updates one launch later.",
     },
     {
         -- LIVE, but only half of what it drives is: the extra log detail is
@@ -344,9 +318,8 @@ local ROWS = {
         -- cannot be started mid-session. The description says so.
         key = "devMode", type = "boolean", default = false,
         mode = "live", label = "Developer Logging",
-        desc = "Extra detail in the UE4SS log, immediately. The diagnostic"
-            .. " modules and per-tick telemetry start at the next launch. For"
-            .. " bug reports.",
+        desc = "Extra detail in the UE4SS log immediately; the diagnostic"
+            .. " modules start at the next launch. For bug reports.",
     },
 }
 
@@ -850,11 +823,9 @@ local function buildSchema()
         -- install, where Steam names the folder with a numeric id.
         mod_folder = "Palvolve-Fork",
         title = "Palvolve",
-        description = "Evolve your captured Pals into stronger related forms,"
-            .. " keeping their level, passives, IVs, souls, condenser rank and"
-            .. " moves. Rows marked \"Host only.\" are decided by the world's"
-            .. " host; rows marked \"Applies at next launch.\" arm a hook at"
-            .. " startup and are stored until then.",
+        description = "Evolve your Pals into related forms. 'Next launch.'"
+            .. " rows need a restart; 'Host only.' rows are decided by the"
+            .. " host.",
         version = SCHEMA_VERSION,
         apply_mode = "event",   -- SCHEMA level, never per row: we read the
                                 -- generation from pollers we already own

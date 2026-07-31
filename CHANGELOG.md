@@ -1,11 +1,17 @@
 # Changelog
 
+## [1.9.2] - 2026-07-31 (community build, with the author's permission)
+
+### Fixed
+
+- The in-game settings page no longer crowds itself. The framework gives every setting's explanation a fixed two-line slot and simply draws over the row beneath when the text runs longer - so a three-line explanation was swallowing the next setting's name. Every explanation now fits, the restart marker is the shorter "Next launch.", and the page header no longer overlaps the first section heading. The settings, their values and everything they do are unchanged.
+
 ## [1.9.1] - 2026-07-31 (community build, with the author's permission)
 
 ### Added
 
 - **In-game settings via Mod Options Framework.** If you have [Mod Options Framework](https://steamcommunity.com/sharedfiles/filedetails/?id=3771664251) installed, Palvolve now appears in its Esc-menu page with 34 settings across eight sections - Evolution, Wild World, Eggs, Prompts, Presentation, Menus, Costs & Naming, and Advanced - so the switches that used to need a text editor are a few clicks away. The framework is entirely optional: without it the mod behaves exactly as before and says so in one log line, and nothing about your `config_user.lua` changes.
-  - **Settings that can safely change mid-session do so immediately** (prompts, the flavor beat's timing, primed-pal chance and telegraph window, finale style, panel text scale). Anything that arms a hook at startup - auto-evolve, the wild-spawn filter, the egg filter, the Paldex tab, the evolve key - is labelled "Applies at next launch" rather than pretending to take effect, and it genuinely does apply next launch: applied values are mirrored to `options_cache.lua` beside your config file, which is read during startup before any hook is armed. Delete that file to hand control back to `config_user.lua`.
+  - **Settings that can safely change mid-session do so immediately** (prompts, the flavor beat's timing, primed-pal chance and telegraph window, finale style, panel text scale). Anything that arms a hook at startup - auto-evolve, the wild-spawn filter, the egg filter, the Paldex tab, the evolve key - is labelled "Next launch." rather than pretending to take effect, and it genuinely does apply next launch: applied values are mirrored to `options_cache.lua` beside your config file, which is read during startup before any hook is armed. Delete that file to hand control back to `config_user.lua`.
   - **Precedence** is `config.lua` defaults, then your `config_user.lua`, then the in-game menu on top - and the menu only takes over once you press Apply. Until then your file is untouched, and the menu opens showing your file's current values.
   - **Options are per-client and carry no authority**, which is the framework's design, so the settings that only the host's world can honour (the wild filter, the egg filter) are labelled "Host only". Your evolution map itself stays a config-file feature - it is far too large for a settings page.
 
