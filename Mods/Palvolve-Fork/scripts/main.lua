@@ -59,6 +59,21 @@ if not Role.isDedicated() then
     if not okOpts then Log("in-game options: " .. tostring(errOpts)) end
 end
 
+-- In-game settings page (DarnMenu): the SECOND menu onto the same 35 settings,
+-- for players who have that mod rather than the options framework (or both).
+-- Registers by writing two files into <UE4SS Mods>/shared/ and then polls the
+-- file DarnMenu's Apply writes, off the pump modoptions.lua already owns - no
+-- new loop, no timer. OPTIONAL and inert without DarnMenu installed, and it
+-- writes NOTHING config.lua reads directly: every applied value is mirrored
+-- into the one options cache, so the two menus share one store and the last
+-- Apply wins. Immediately after modoptions on purpose - it takes the row table
+-- and the value plumbing from there, so that module must have loaded first.
+-- Behind the same not-dedicated gate: DarnMenu draws into the ESC menu.
+if not Role.isDedicated() then
+    local okDarn, errDarn = pcall(function() require("darnmenu").init() end)
+    if not okDarn then Log("settings page: " .. tostring(errDarn)) end
+end
+
 -- Evolution core
 local Evolution = nil
 local okCore, errCore = pcall(function()

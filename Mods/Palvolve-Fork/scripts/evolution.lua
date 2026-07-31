@@ -29,6 +29,24 @@ end
 
 local Evolution = {}
 
+-- DarnToasts integration (darntoasts.lua): richer HUD toasts and one sticky
+-- progress panel when that framework is installed, and nothing at all when it
+-- is not. Parked on the module table instead of a chunk local ON PURPOSE:
+-- this file sits at 175 of Lua's 200 top-level locals per chunk, and every
+-- notification site below (announce, flavor, rollback, the sequence stages)
+-- needs the same upvalue. The stub keeps every call site guard-free - the
+-- module itself is what decides whether anything is shown.
+do
+    local okDT, dt = pcall(require, "darntoasts")
+    Evolution.Toasts = (okDT and type(dt) == "table") and dt or {
+        available = function() return false end,
+        notify = function() return false, false end,
+        progressBegin = function() return false end,
+        progressUpdate = function() return false end,
+        progressEnd = function() return false end,
+    }
+end
+
 local MOD_NAME = "Palvolve"
 
 -- Snapshot file next to the mod (derived from this script's location so the
@@ -342,7 +360,21 @@ end
 -- reflected C++ path drives or observes it, so rendering cannot be verified from
 -- here at all. That is why the caller does not treat a true return as coverage:
 -- the chat line rides along by default rather than only on failure.
+--
+-- DarnToasts REPLACES this surface when the integration is live: one
+-- evolution gets one notice, never two, so the AddLog attempt below is
+-- skipped entirely whenever the channel accepted the line. A loaded but MUTED
+-- channel counts as accepted - the player muted the Palvolve lane on the
+-- Toasts page, and quietly re-drawing the same sentence through the vanilla
+-- feed would defeat exactly the setting they just changed. A channel that is
+-- absent, switched off, or that raises falls through to AddLog unchanged.
+-- The second return value names the surface for the proof line.
 local function localEvolutionToast(ownerCtx, msg, toId)
+    if Evolution.Toasts.available() then
+        local handled, muted = Evolution.Toasts.notify(msg)
+        if muted then return true, "DarnToasts (muted - notice suppressed)" end
+        if handled then return true, "DarnToasts toast" end
+    end
     local shown = false
     pcall(function()
         local pc = ownerCtx and ownerCtx.pc
@@ -381,7 +413,7 @@ local function localEvolutionToast(ownerCtx, msg, toId)
         end)
         shown = not zero
     end)
-    return shown
+    return shown, shown and "toast (queued)" or "the log manager"
 end
 
 -- Message key per context, plus the English template as the last line of
@@ -466,14 +498,17 @@ local function announceEvolution(ownerCtx, fromId, toId, level, kind)
         notifyProof(wantChat and "relay + private chat" or "relay only")
         return
     end
-    local toasted = localEvolutionToast(ownerCtx, msg, toId)
+    -- surface is whichever notice surface actually took the line (DarnToasts
+    -- when the integration is live, the game's log manager otherwise), so the
+    -- proof line stays true for both and a support log says which one ran
+    local toasted, surface = localEvolutionToast(ownerCtx, msg, toId)
     if wantChat then Role.chat(ownerCtx, "[Palvolve] " .. msg) end
     if toasted and wantChat then
-        notifyProof("toast (queued) + chat")
+        notifyProof(surface .. " + chat")
     elseif toasted then
-        notifyProof("toast (queued; chatFallback off)")
+        notifyProof(surface .. "; chatFallback off")
     elseif wantChat then
-        notifyProof("chat only (log manager refused the toast)")
+        notifyProof("chat only (" .. surface .. " refused the line)")
     else
         notifyProof("log only")
     end
@@ -508,7 +543,9 @@ local function announceFlavor(ownerCtx, pair, portraitId)
         return
     end
     -- portrait follows announceEvolution's contract: the RAW id (an alpha's
-    -- BOSS_ form) is the real CharacterID the portrait helper resolves
+    -- BOSS_ form) is the real CharacterID the portrait helper resolves - and
+    -- the DarnToasts routing rides along with it, since the whole surface
+    -- decision (channel, mute, vanilla fallback) lives inside that one helper
     localEvolutionToast(ownerCtx, msg, portraitId or (pair and pair.from) or nil)
     if wantChat then Role.chat(ownerCtx, "[Palvolve] " .. msg) end
 end
@@ -1891,6 +1928,15 @@ local function performEvolution(p)
     -- does only the authoritative data mutation (swap + IV + snapshot + cost)
     -- and a clean recall; the client re-summons to see the new species.
     local headless = Role.isDedicated()
+    -- DarnToasts progress panel for THIS sequence. Declared here, above every
+    -- closure that reads it (house rule), and decided once: the panel belongs
+    -- to the player watching their own pal transform, so it is opened only for
+    -- a LOCAL owner on a machine that draws a HUD. A remote requester's
+    -- sequence also runs here (dedicated host or listen host) and their panel
+    -- would appear on the wrong screen; headless has no screen at all; base
+    -- and wild sequences stay panel-less by design (nobody is watching).
+    local panel = (not headless) and playerCtx ~= nil
+        and playerCtx.isLocal == true and Evolution.Toasts.available()
     pending = nil
     sequenceRunning = true
     sequenceStartedAt = os.clock()
@@ -2017,9 +2063,17 @@ local function performEvolution(p)
     -- and the cost is refunded unless the swap already committed. Both are
     -- idempotent; the first one to run wins. keepsFrozenUntilDone stagings
     -- end the sequence themselves through ctx.completeOk/completeAbort.
+    -- Both finishers (and abandonOnTeardown below) close the progress panel:
+    -- between them they are EVERY terminal exit of this sequence - the
+    -- watchdog reaches finishAbort through currentAbort, the fx prototypes
+    -- reach both through ctx.completeOk/completeAbort, and the data-only
+    -- reveal failures reach finishAbort too. A panel that outlives its
+    -- sequence is a bug, so the close sits in the choke points, never at the
+    -- individual return sites.
     local function finishOk()
         if seq.done then return end
         seq.done = true
+        if panel then Evolution.Toasts.progressEnd("evolve") end
         currentAbort = nil
         -- headless: the MP presentation (and the exposure) continues past
         -- this point - its exit sites close the protection window instead
@@ -2029,6 +2083,7 @@ local function performEvolution(p)
     local function finishAbort()
         if seq.done then return end
         seq.done = true
+        if panel then Evolution.Toasts.progressEnd("evolve") end
         currentAbort = nil
         pcall(function() fx.cleanup(ctx) end)
         stopProtection(true)
@@ -2077,6 +2132,17 @@ local function performEvolution(p)
     end
 
     Log(string.format("Evolving %s (Lv %d)...", pair.from, level))
+    -- Panel opens HERE, not at function entry: every early abort above (dead
+    -- handles, no manager, no handle, unaffordable cost) happens in the same
+    -- frame as the entry, and a panel that appears and vanishes inside one
+    -- frame is a flicker, not a progress report. From this line on the
+    -- sequence is genuinely under way. Localized species names, the same ones
+    -- the prompts use; ASCII arrow deliberately - the HUD font is the game's
+    -- and nothing else in these scripts assumes a glyph beyond it.
+    if panel then
+        Evolution.Toasts.progressBegin("evolve",
+            palDisplayName(pair.from) .. " -> " .. palDisplayName(pair.to))
+    end
     if Config.devMode then
         local pz = "?"
         pcall(function()
@@ -2097,6 +2163,9 @@ local function performEvolution(p)
         setFrozen(actor, true)
         pcall(function() actor:SetActorEnableCollision(false) end)
         pcall(function() fx.onDissolve(ctx) end)
+        if panel then
+            Evolution.Toasts.progressUpdate("evolve", "Dissolving", 0.2)
+        end
     end
     playFanfare(actor)
 
@@ -2165,6 +2234,7 @@ local function performEvolution(p)
     local function abandonOnTeardown()
         if seq.done then return end
         seq.done = true
+        if panel then Evolution.Toasts.progressEnd("evolve") end
         currentAbort = nil
         pcall(function() fx.cleanup(ctx) end)
         stopProtection(false) -- dying world: end the window, touch nothing
@@ -2223,6 +2293,11 @@ local function performEvolution(p)
             if despawned then
                 if Config.devMode then
                     Log(string.format("Despawn confirmed via '%s'", strat.name))
+                end
+                -- same moment the devMode line above reports: the old body is
+                -- gone and the species swap is the next thing that happens
+                if panel then
+                    Evolution.Toasts.progressUpdate("evolve", "Reforming", 0.45)
                 end
                 proceedAfterDespawn()
             else
@@ -2839,6 +2914,11 @@ local function performEvolution(p)
                                 (landed and activeFlag) and "confirmed" or "timeout - proceeding",
                                 waited, tostring(landed), tostring(activeFlag)))
                         end
+                        -- landing settled (or the 10s cap gave up waiting):
+                        -- the staged reveal starts inside finishRespawn
+                        if panel then
+                            Evolution.Toasts.progressUpdate("evolve", "Revealing", 0.9)
+                        end
                         finishRespawn(true)
                     end
                 end)
@@ -2870,6 +2950,11 @@ local function performEvolution(p)
                 end
                 if isRespawned() then
                     pumpDone = true
+                    -- the two-phase activation took: the new species exists
+                    -- as a hidden actor and only the settle is left
+                    if panel then
+                        Evolution.Toasts.progressUpdate("evolve", "Returning", 0.7)
+                    end
                     startLandingWatch()
                     return
                 end
@@ -3608,6 +3693,10 @@ local function buildRemoteCtx(actor, holder, playerCtx, pair)
     end
     ctx.colorFrom = Elements.colorFor(ctx.elemsFrom[1])
     ctx.colorTo = Elements.colorFor(ctx.elemsTo[1])
+    -- NO DarnToasts progress panel on this path, deliberately - see the note
+    -- on Evolution.onNetSignal below. The relayed prompt itself still goes
+    -- through the channel (netchannel.lua's showRelayedToast); it is only the
+    -- sticky panel that stays singleplayer/listen-host-owner side.
     ctx.completeOk = function() remoteRevealBusy = false; remoteCtx = nil end
     ctx.completeAbort = function()
         pcall(function() FX.cleanup(ctx) end)
@@ -3624,6 +3713,18 @@ end
 --   start  = host froze + swapped the pal -> dissolve, then recall
 --   ready  = host destroyed the old pooled body -> re-summon the new form
 --   reveal = host teleported + froze the fresh pal at the old spot -> grow/finale
+--
+-- NO DarnToasts progress panel here, and the reason is termination, not
+-- taste. This presentation has no bounded end: three of the host watcher's
+-- exits (reload timeout, fresh actor vanished, the 20s hard deadline) send NO
+-- reveal signal at all, and the only stall guard on this side is armed inside
+-- the reveal branch - so a sequence that dies before the reveal leaves nothing
+-- to close a panel with. Covering that needs either a new watchdog loop (the
+-- house rules forbid one) or re-timing the existing stall loop, which is
+-- shipped MP lifecycle logic and not something a cosmetic panel gets to move.
+-- A panel that outlives its sequence is a bug, so this path shows none: the
+-- relayed prompt and the flavor line still ride the DarnToasts channel through
+-- netchannel.lua, which is where the MP player actually reads them.
 function Evolution.onNetSignal(kind)
     local playerCtx = Role.localPlayerCtx()
     if not playerCtx then return end
@@ -5396,6 +5497,15 @@ function Evolution.rollbackLast(playerCtx)
     local function say(msg)
         Log(msg)
         if playerCtx then Role.ack(playerCtx, msg) end
+        -- DarnToasts is ADDITIVE here, unlike the notice-class prompts: these
+        -- receipts have always been chat-class, so the toast rides ALONGSIDE
+        -- the ack instead of replacing it - nothing is taken away from a
+        -- player without the framework. Local requester only: a remote one
+        -- reads their ack on their own machine, where their own copy of this
+        -- mod would have to draw it.
+        if playerCtx and playerCtx.isLocal then
+            Evolution.Toasts.notify(msg)
+        end
     end
     if lockBusy() then
         say(I18n.msg("rollbackBlocked"))

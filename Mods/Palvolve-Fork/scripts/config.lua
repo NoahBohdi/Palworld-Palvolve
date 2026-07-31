@@ -44,14 +44,25 @@ local Conditions = require("conditions")
 --   Palpedia Evolutions tab ............................. palpediaEvolutions.enabled
 --   evolution prompts (toast + chat line) ............... evolveNotify.enabled
 --   "What's this?" pre-evolution beat + pause ........... evolveNotify.flavorLine
+--   DarnToasts delivery (that mod's toasts + a progress
+--     panel instead of the vanilla notice feed, only
+--     while DarnToasts is installed) .................... evolveNotify.darnToasts
 --   primed-stone naming & labels ........................ stoneNames.primedNaming
 --   material costs on top of the stone .................. costs.enabled
 --   in-game options menu (Mod Options Framework, if it
---     is installed - 34 of the switches on this list,
+--     is installed - 35 of the switches on this list,
 --     precedence config.lua < config_user.lua < menu;
 --     rows marked "Applies at next launch." arm a hook
 --     at startup and reach the game through the cache
---     file, see the third-layer pass at the bottom) .... modoptions.lua
+--     file, see the third-layer pass at the bottom) ..... modoptions.lua
+--   in-game settings page (DarnMenu, if THAT mod is
+--     installed - the same 35 switches on a second
+--     menu, rendered from the same row table; both
+--     menus merge their CHANGED KEYS into the ONE
+--     options cache above, so the last Apply OF A KEY
+--     wins and neither menu can revert the other's
+--     untouched rows; nothing here reads a DarnMenu
+--     file) ............................................. darnmenu.lua
 -- DATA-HALF feature, no runtime switch (PalSchema loads it before any Lua
 -- runs): saddle-tech tree sync - gear techs move to your map's begin
 -- levels via Mods/PalSchema/mods/Palvolve-Fork/raw/palvolve_saddletech.jsonc.
@@ -73,7 +84,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.3",
+    modVersion = "1.9.4",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -276,6 +287,19 @@ local Config = {
         -- three regions away.
         flavorLine = true,
         flavorLeadMs = 1500,
+        -- DarnToasts delivery: when the DarnToasts mod is installed alongside
+        -- this one, the notices above are drawn on ITS channel (styled toasts
+        -- with a per-mod lane, plus a sticky progress panel through the
+        -- transformation) instead of the game's own notice feed - one surface,
+        -- never both. Without that mod this switch does nothing at all, which
+        -- is why it ships on: the integration is inert without the framework
+        -- and costs nothing to leave enabled. Style, position and MUTING live
+        -- on DarnToasts' own Toasts page, not here; muting Palvolve there
+        -- silences these notices completely (the chat line above and the
+        -- UE4SS log entry are unaffected - a mod cannot unsend a chat line
+        -- and the log is the record). Off = the vanilla notice feed as before,
+        -- even with DarnToasts installed.
+        darnToasts = true,
     },
 
     -- Evolution info on the pal status page: the detail overlay (a pal's
@@ -2031,6 +2055,9 @@ if user then
         if user.evolveNotify.flavorLine ~= nil then
             Config.evolveNotify.flavorLine = user.evolveNotify.flavorLine == true
         end
+        if user.evolveNotify.darnToasts ~= nil then
+            Config.evolveNotify.darnToasts = user.evolveNotify.darnToasts == true
+        end
         -- clamping happens at the read site (startEvolutionWithFlavor)
         local flavorLead = tonumber(user.evolveNotify.flavorLeadMs)
         if flavorLead ~= nil then
@@ -2156,6 +2183,7 @@ do
                 ["evolveNotify.chatFallback"]         = "b",
                 ["evolveNotify.flavorLine"]           = "b",
                 ["evolveNotify.flavorLeadMs"]         = { 0, 5000, true },
+                ["evolveNotify.darnToasts"]           = "b",
                 ["finale.style"]                      = { "enum", "layered", "legacy" },
                 ["digimon.elementColors"]             = "b",
                 ["palpediaEvolutions.enabled"]        = "b",

@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.4] - 2026-07-31 (community build, with the author's permission)
+
+### Added
+
+- **DarnToasts + Panels support.** With [DarnToasts](https://steamcommunity.com/sharedfiles/filedetails/?id=3769416678) installed, Palvolve's notices - the evolution prompt, the "What's this?" beat, rollback confirmations - arrive as proper toasts in a "Palvolve" lane you can style, move and mute from the DarnToasts page (the lane and its mute toggle appear from the second launch, which is how DarnToasts works). And the transformation finally has a face: a progress panel with the pal's name and a bar walking Dissolving, Reforming, Returning, Revealing - closing cleanly on every outcome including aborts and recalls. Muting Palvolve there really mutes it (no vanilla notice sneaks through; the chat line, if you have it on, remains the guaranteed surface). Without DarnToasts nothing changes, and a new switch (`evolveNotify.darnToasts`) turns the whole thing off regardless.
+- **DarnMenu support.** With [DarnMenu](https://steamcommunity.com/sharedfiles/filedetails/?id=3769456391) installed, Palvolve registers its own settings page there - the same 35 settings as the Mod Options Framework page, generated from the same definitions, with dependent rows greying out when their parent is off. Both menus write through one store, per key: whichever menu you touched a setting in last wins, and neither can revert the other's choices - not mid-session, not across sessions. Registration is careful with the shared index other mods also live in: a corrupt index is never overwritten (other mods' pages are never at risk from us), and the page repairs itself from DarnMenu's own backup when one exists.
+
+## [1.9.3] - 2026-07-31 (community build, with the author's permission)
+
+### Fixed
+
+- Every in-game settings description now fits a single rendered line, giving the page real breathing room - the framework's row height is fixed, so shorter text is the one lever that adds whitespace. The dimmer look of descriptions is the framework's font sizing (11pt vs 18pt labels, same colour), which a consuming mod cannot change.
+
 ## [1.9.2] - 2026-07-31 (community build, with the author's permission)
 
 ### Fixed

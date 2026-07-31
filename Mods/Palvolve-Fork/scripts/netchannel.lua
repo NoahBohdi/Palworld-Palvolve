@@ -14,6 +14,11 @@
 -- authorize.
 local Config = require("config")
 local Role = require("role")
+-- Optional DarnToasts integration; a stub-shaped no-op when the framework is
+-- absent, so showRelayedToast below can call it unguarded. netchannel is the
+-- RECEIVING client's half of a relayed prompt, so the channel it reaches is
+-- that player's own - exactly the machine whose Toasts page owns the mute.
+local DarnToasts = require("darntoasts")
 
 local NetChannel = {}
 
@@ -100,6 +105,21 @@ local function showRelayedToast(msg)
     -- the sentence reaches the local log on BOTH branches - the header comment
     -- promises a local record whether or not the toast lands
     Log("[notify] relayed prompt: " .. tostring(msg))
+    -- DarnToasts takes the line whole when this client has it: one notice per
+    -- evolution, so the AddLog attempt below is skipped rather than doubled.
+    -- A MUTED channel is a deliberate silence and counts as taken - the player
+    -- muted the Palvolve lane here, and re-drawing the same sentence through
+    -- the vanilla feed would undo that. The host's chat line (its own
+    -- chatFallback) is not ours to withhold and is unaffected either way.
+    local darnOk, darnMuted = DarnToasts.notify(msg)
+    if darnMuted then
+        toastProof("DarnToasts (muted - notice suppressed)")
+        return
+    end
+    if darnOk then
+        toastProof("DarnToasts toast")
+        return
+    end
     local shown = false
     pcall(function()
         local ctx = Role.localPlayerCtx()

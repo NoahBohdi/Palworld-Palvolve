@@ -51,6 +51,24 @@ local SCHEMA_VERSION = 190            -- integer, tracks Config.modVersion 1.9.0
                                       -- it on load, so bumping it migrates
                                       -- nothing - it only labels the file for a
                                       -- human reading a support log
+local DARN_SCHEMA_VERSION = 1         -- the SECOND menu's schema version, used
+                                      -- by darnmenu.lua. Declared HERE, beside
+                                      -- its twin, because the two menus render
+                                      -- the same ROWS table below.
+                                      -- Unlike SCHEMA_VERSION this one is
+                                      -- LOAD-BEARING, but it now does ONE job:
+                                      -- it is the "do not clobber a NEWER
+                                      -- generation" guard on the shared file
+                                      -- (a future build's page is left alone).
+                                      -- Content changes at the SAME version are
+                                      -- caught by the content fingerprint
+                                      -- darnmenu.lua writes into the generated
+                                      -- file, so a row edit that forgets the
+                                      -- bump no longer strands a stale page -
+                                      -- which it used to, because the gate was
+                                      -- the version alone and this page's
+                                      -- content also moves with runtime state
+                                      -- (caps flags, dropped keycapture rows)
 local CACHE_FILE = "options_cache.lua"
 local PUMP_INTERVAL_S = 2.0           -- floor between two generation reads
 
@@ -216,6 +234,17 @@ local ROWS = {
         mode = "live", label = "Beat Lead Time (ms)",
         desc = "0 keeps the line but removes the pause.",
     },
+    {
+        -- Inert without the DarnToasts mod installed, which is why it ships
+        -- on. Style, position and the MUTES live on that mod's own Toasts page
+        -- - this row only decides whether we hand it the line. Muting us THERE
+        -- (per-mod toggle, mods list, or the master "Toasts enabled" switch) is
+        -- full silence on the HUD by our own policy: the chat line stays, which
+        -- is why the desc names it (see channelMuted in darntoasts.lua).
+        key = "evolveNotify.darnToasts", type = "boolean", default = true,
+        mode = "live", label = "DarnToasts Delivery",
+        desc = "Toasts via DarnToasts, else vanilla; muted there = chat only.",
+    },
 
     { key = "section.presentation", type = "section", label = "Presentation" },
     {
@@ -291,11 +320,11 @@ local ROWS = {
     },
 }
 
--- Filled by buildSchema (and only by it): the emitted value rows in order and
--- by key, plus the initial_values seed we handed the framework. Declared here
--- so every closure below closes over the same upvalue - SEED in particular is
--- read again in the init callback, where it is the yardstick for "the player
--- has never applied anything".
+-- The row INDEX (every non-section row, in declaration order and by key) plus
+-- the initial_values seed we handed the framework. Declared here so every
+-- closure below closes over the same upvalue - SEED in particular is read again
+-- in the init callback, where it is the yardstick for "the player has never
+-- applied anything".
 local VALUE_ROWS = {}
 local ROW_BY_KEY = {}
 local SEED = {}
@@ -305,6 +334,26 @@ local lastPumpAt = 0
 local restartAnnounced = {}
 local applyFailed = false
 local pumpFailed = false   -- one-shot for the sync path, see ModOptions.pump
+local cacheRefusedLogged = false  -- one-shot for writeCache's truncation guard
+
+-- Built at LOAD, not by buildSchema: writeCache, applyValues and darnmenu.lua's
+-- mirror all walk this index, and none of them may depend on whether the MOF
+-- SDK loaded or whether register_when_ready was ever reached. buildSchema still
+-- decides what to EMIT to the framework - a keybind row it drops is missing
+-- from the manifest but still indexed here, which changes nothing for the MOF
+-- paths (the framework never sends a key it was never told about, so every one
+-- of them skips the row on a nil) and lets the OTHER menu render it if its own
+-- allow-list is happy with the name.
+local function indexRows()
+    VALUE_ROWS, ROW_BY_KEY = {}, {}
+    for _, row in ipairs(ROWS) do
+        if row.type ~= "section" then
+            VALUE_ROWS[#VALUE_ROWS + 1] = row
+            ROW_BY_KEY[row.key] = row
+        end
+    end
+end
+indexRows()
 
 -- --------------------------------------------------------------- utilities
 
@@ -443,15 +492,86 @@ end
 -- config.lua at the next launch. Executable Lua on purpose: config.lua
 -- already owns a loadfile route for config_user.lua and reuses it here, and
 -- the file is ours alone - nothing else reads or ships it.
-local function writeCache(values)
+
+-- The store, as a plain table of known keys. Whitelisted to known rows and read
+-- with rawget, so a corrupt or hostile cache's metatable cannot run code on the
+-- way out, and the whole thing is pcall'd: a missing store is an empty table,
+-- never an error. Values come back RAW - writeCache coerces them on the way in.
+-- second return: did the store actually PARSE as a table this read? "empty
+-- because absent" and "empty because unreadable right now" must stay
+-- distinguishable - see the truncation guard in writeCache.
+local function readCacheValues()
+    local out, readable = {}, false
+    pcall(function()
+        local dir = Config.userDir
+        if type(dir) ~= "string" or dir == "" then return end
+        local chunk = loadfile(dir .. "\\" .. CACHE_FILE)
+        if chunk == nil then return end
+        local okRun, stored = pcall(chunk)
+        if not (okRun and type(stored) == "table") then return end
+        readable = true
+        for _, row in ipairs(VALUE_ROWS) do
+            local v = rawget(stored, row.key)
+            if v ~= nil then out[row.key] = v end
+        end
+    end)
+    return out, readable
+end
+
+-- Does the file EXIST at all - not "does it parse", not "is it non-empty".
+-- darnmenu.lua's boot seed has exactly one question to ask of this store ("is
+-- there a record of deliberate applies here, or did the player delete it?") and
+-- only the file's presence answers it. Read-only and pcall'd.
+local function cacheExists()
+    local found = false
+    pcall(function()
+        local dir = Config.userDir
+        if type(dir) ~= "string" or dir == "" then return end
+        local fh = io.open(dir .. "\\" .. CACHE_FILE, "rb")
+        if fh ~= nil then
+            fh:close()
+            found = true
+        end
+    end)
+    return found
+end
+
+-- THE STORE'S ONLY WRITER, and it MERGES: `changes` is the set of keys that
+-- actually moved, laid over whatever the file already holds, and everything
+-- else in it is carried through untouched. Both menus go through this one path,
+-- which is the whole point - each of them only ever knows about its OWN Apply,
+-- so a writer that replaced the file would silently revert every key the other
+-- menu had put in it (and, on the MOF side, re-assert 35 stale values on every
+-- Apply of one). Read -> overlay -> write, in that order, every time.
+local function writeCache(changes)
     local dir = Config.userDir
     if type(dir) ~= "string" or dir == "" then return false end
     local path = dir .. "\\" .. CACHE_FILE
     local tmp = path .. ".new"
 
+    -- truncation guard (fix-verify round 2): under DELTA writes, a store that
+    -- EXISTS but would not read this instant must never be replaced by just
+    -- the changed keys - that would silently drop every other key the two
+    -- menus have accumulated. Refuse this write; the next Apply retries. A
+    -- permanently corrupt store is the already-documented state (config.lua
+    -- cannot read it either): delete the file to reset.
+    local values, readable = readCacheValues()
+    if not readable and cacheExists() then
+        if not cacheRefusedLogged then
+            cacheRefusedLogged = true
+            Log("[options] the options cache exists but did not read - Apply"
+                .. " NOT mirrored this time (retries on the next Apply; delete "
+                .. CACHE_FILE .. " to reset a corrupt store)")
+        end
+        return false
+    end
+    if type(changes) == "table" then
+        for key, value in pairs(changes) do values[key] = value end
+    end
+
     local parts = {
         "-- Palvolve in-game options cache. WRITTEN BY THE MOD at every Apply",
-        "-- in the Mod Options menu, and read by config.lua as its TOP layer:",
+        "-- in either in-game menu, and read by config.lua as its TOP layer:",
         "--   config.lua defaults <- config_user.lua <- this file.",
         "-- Hand edits are pointless (the next Apply overwrites them); delete",
         "-- the file to fall back to config_user.lua.",
@@ -567,7 +687,12 @@ local function applyValues(values, announce)
                     if t[last] ~= v then
                         -- one notice per key: a later Apply that touches
                         -- something else must not re-announce a restart row
-                        -- that is still pending
+                        -- that is still pending.
+                        -- CROSS-MENU by design (one set per session, both
+                        -- menus): a row changed on the settings page and then
+                        -- again in the Mod Options menu is announced once, not
+                        -- twice. Accepted - the second notice would repeat a
+                        -- promise the player is already holding.
                         if not restartAnnounced[row.key] then
                             restartAnnounced[row.key] = true
                             pending = pending or {}
@@ -724,8 +849,10 @@ local function emitRow(row)
 end
 
 local function buildSchema()
-    VALUE_ROWS, ROW_BY_KEY, SEED = {}, {}, {}
-    local options = {}
+    SEED = {}
+    -- the index is built at load (indexRows) and is NOT rebuilt here: it
+    -- describes the rows, this loop describes the MANIFEST
+    local options, emitted = {}, {}
     for _, row in ipairs(ROWS) do
         -- Conditional keybind rows: a name the framework's allow-list does not
         -- carry, or that the running UE4SS build does not know, would reject
@@ -737,10 +864,7 @@ local function buildSchema()
                 .. " framework accepts")
         else
             options[#options + 1] = emitRow(row)
-            if row.type ~= "section" then
-                VALUE_ROWS[#VALUE_ROWS + 1] = row
-                ROW_BY_KEY[row.key] = row
-            end
+            emitted[row.key] = true
         end
     end
 
@@ -757,7 +881,7 @@ local function buildSchema()
         local t, last = slotOf(row.key)
         if t ~= nil then
             local v = coerce(row, t[last])
-            if v == nil and row.type == "keybind"
+            if v == nil and row.type == "keybind" and emitted[row.key]
                 and type(t[last]) == "string" and t[last] ~= row.default then
                 -- worth a line: the player set this key themselves and the
                 -- menu is about to show the default instead
@@ -809,8 +933,56 @@ end
 
 -- ------------------------------------------------------------------ pump
 
--- The framework's Apply. THE deliberate act, and the only unconditional cache
--- write in the file.
+-- The last set of values the FRAMEWORK delivered, coerced. sync() hands us the
+-- whole stored settings table at every Apply, not the keys the player touched,
+-- so without this there is no way to tell an edit from the 34 rows that came
+-- along for the ride - and re-asserting all of them would revert whatever the
+-- OTHER menu had changed since. nil until the registration callback seeds it.
+local lastDelivered = nil
+
+-- The known rows of a delivered table, coerced, so two spellings of one value
+-- compare equal. Also the shape lastDelivered is kept in.
+local function deliveredSnapshot(values)
+    local out = {}
+    if type(values) ~= "table" then return out end
+    for _, row in ipairs(VALUE_ROWS) do
+        local v = coerce(row, values[row.key])
+        if v ~= nil then out[row.key] = v end
+    end
+    return out
+end
+
+-- What actually MOVED since the last delivery. Numbers get the same 1e-6
+-- tolerance the init drift pass uses - every row's step is >= 0.05, so it
+-- absorbs the framework's string round-trip and nothing else.
+local function deliveredDelta(incoming)
+    local changes, n = {}, 0
+    for key, value in pairs(incoming) do
+        local was = lastDelivered and lastDelivered[key]
+        local same
+        if type(value) == "number" and type(was) == "number" then
+            same = math.abs(value - was) <= 1e-6
+        else
+            same = (was == value)
+        end
+        if not same then
+            changes[key] = value
+            n = n + 1
+        end
+    end
+    return changes, n
+end
+
+-- The framework's Apply. THE deliberate act.
+--
+-- DELTA, NOT THE WHOLE SET. The framework's stored settings are its own
+-- complete copy of all 35 rows; applying them wholesale would re-assert every
+-- key at every Apply, so a row the player changed on the DarnMenu settings page
+-- ten seconds ago - and did not touch here - would be silently reverted by an
+-- Apply of something unrelated. Only the keys that differ from the last
+-- delivery are written and applied, and they are MERGED over the store rather
+-- than replacing it (writeCache), which is the same shape darnmenu.lua's poll
+-- uses because it is now the same code.
 --
 -- The whole body is pcall'd because sync() treats a throwing apply callback as
 -- "not applied": it returns the PREVIOUS generation, so the next pump sees the
@@ -819,14 +991,23 @@ end
 -- carries on with whatever landed before the throw.
 local function onApply(values)
     local ok, err = pcall(function()
+        local incoming = deliveredSnapshot(values)
+        local changes, n = deliveredDelta(incoming)
+        -- the snapshot moves whatever happens below: a write that fails must
+        -- not turn the next Apply into a replay of this one
+        lastDelivered = incoming
+        if n == 0 then
+            Log("[options] Apply: nothing changed since the last one")
+            return
+        end
         -- write FIRST, announce from the result (fix-verify catch): a
         -- hardcoded announce promised "next launch" even when the mirror
         -- failed to land, and the one-shot latch then swallowed the honest
         -- notice on the retry that actually worked. writeCache reads no
         -- Config state and applyValues compares against Config, so the
         -- swap is order-safe.
-        local wrote = writeCache(values)
-        local applied, pending = applyValues(values, wrote)
+        local wrote = writeCache(changes)
+        local applied, pending = applyValues(changes, wrote)
         Log(string.format(
             "[options] %d live values applied from the menu", applied))
         if pending then
@@ -850,6 +1031,20 @@ local function pumpBody()
     generation = select(1, Options.sync(generation, onApply))
 end
 
+-- darnmenu.lua's file poll, INJECTED rather than required. darnmenu requires
+-- THIS file for the rows and the value plumbing, so a require in the other
+-- direction would close a cycle; a setter keeps the dependency one-way and
+-- keeps the pump free for the (majority) session that has neither framework
+-- installed - nil means "no second menu", which is exactly what the fast path
+-- below tests. One-way and last-writer-wins by construction: darnmenu.init is
+-- the only caller and it runs once.
+local auxPoll = nil
+local auxFailed = false   -- one-shot for the aux path, same law as pumpFailed
+
+function ModOptions.setAuxPoll(fn)
+    if type(fn) == "function" then auxPoll = fn end
+end
+
 -- Called from FIVE independent drivers, because any one of them can be switched
 -- off - three of them by rows in this very menu:
 --   * evolution.lua's auto-evolve poller  (only armed while autoEvolve.enabled)
@@ -862,18 +1057,38 @@ end
 -- Apply would never take effect with no way back in-game.
 -- Pure Lua: no game-thread entry, no UObject touch, nothing to IsValid-guard,
 -- and the interval floor makes extra drivers free.
+--
+-- TWO CONSUMERS SHARE THE THROTTLE. The MOF sync still needs `registered`, but
+-- the DarnMenu poll does not - so the registration test moved INSIDE the
+-- interval gate. Leaving it on the outside would have made the second menu's
+-- Apply depend on the FIRST menu's framework being installed, which is exactly
+-- the coupling both integrations exist to avoid. With neither present the whole
+-- function is one boolean and one nil compare.
 function ModOptions.pump()
-    if not registered then return end
+    if not registered and auxPoll == nil then return end
     local now = os.clock()
     if (now - lastPumpAt) < PUMP_INTERVAL_S then return end
     lastPumpAt = now
-    local ok, err = pcall(pumpBody)
-    -- one-shot, same reasoning as onApply's latch (fix-verify catch): a
-    -- persistent throw here would otherwise print every interval for the rest
-    -- of the session. The pump keeps running; only the line is silenced.
-    if not ok and not pumpFailed then
-        pumpFailed = true
-        Log("[options] sync failed: " .. tostring(err))
+    if registered then
+        local ok, err = pcall(pumpBody)
+        -- one-shot, same reasoning as onApply's latch (fix-verify catch): a
+        -- persistent throw here would otherwise print every interval for the
+        -- rest of the session. The pump keeps running; only the line is
+        -- silenced.
+        if not ok and not pumpFailed then
+            pumpFailed = true
+            Log("[options] sync failed: " .. tostring(err))
+        end
+    end
+    -- Independent of the MOF half in BOTH directions: a throwing sync must not
+    -- cost the settings-page poll its tick, and a throwing poll must not cost
+    -- the sync its own. Two pcalls, two latches.
+    if auxPoll ~= nil then
+        local okAux, errAux = pcall(auxPoll)
+        if not okAux and not auxFailed then
+            auxFailed = true
+            Log("[options] settings-page poll failed: " .. tostring(errAux))
+        end
     end
 end
 
@@ -914,11 +1129,16 @@ function ModOptions.init()
         registered = true
         generation = Options.generation()
 
+        -- The yardstick every later Apply is measured against (see onApply):
+        -- this delivery IS the framework's current state, so nothing in it is
+        -- a change yet. Seeded before anything below can throw.
+        lastDelivered = deliveredSnapshot(settings)
+
         -- THE CACHE IS A RECORD OF DELIBERATE APPLIES, NOTHING ELSE. On a first
         -- launch with the framework installed and no <id>.ini yet, `settings`
         -- is just defaults + the seed WE handed it - and the seed has already
         -- been snapped and clamped. Writing that would pin the rewritten values
-        -- above config_user.lua forever, for all 34 keys, without the player
+        -- above config_user.lua forever, for all 35 keys, without the player
         -- ever opening the menu. So: measure every delivered value against what
         -- "no player choice yet" looks like (our seed for the row, else the
         -- row's shipped default) and only write when something differs, which
@@ -951,6 +1171,11 @@ function ModOptions.init()
         -- what the next Apply would store anyway.
         local restored = false
         if drifted > 0 then
+            -- the FULL delivered set, deliberately, and through the same
+            -- merge-style writeCache both menus use: this is the one path whose
+            -- job IS to re-assert everything the framework holds, so the merge
+            -- is a no-op over the keys it names and preserves anything else the
+            -- store happens to carry
             restored = writeCache(settings)
             if restored then
                 Log(string.format("[options] options cache rebuilt from the"
@@ -976,5 +1201,60 @@ function ModOptions.init()
         end
     end)
 end
+
+-- ------------------------------------------------------ second-menu exports
+-- darnmenu.lua renders THE SAME ROWS through a different framework (DarnMenu's
+-- settings page), so it takes the rows AND the value plumbing from here rather
+-- than keeping a second copy that could drift out of step. Everything below is
+-- an alias for something already defined above - no second implementation of
+-- anything - and the dependency runs ONE WAY: this file never requires
+-- darnmenu, which is why the poll arrives through setAuxPoll instead.
+--
+-- The single-store rule lives here too: options_cache.lua is the ONE canonical
+-- store, writeCache is its ONLY writer, and both menus go through it. config.lua
+-- reads it at the next launch and reads NOTHING either framework owns.
+ModOptions.DARN_SCHEMA_VERSION = DARN_SCHEMA_VERSION
+
+-- The row table itself, sections included, in declaration order. Read-only by
+-- convention: a caller renders it, never edits it.
+function ModOptions.rows() return ROWS end
+
+-- The value rows (sections dropped) and the key -> row lookup, both from the
+-- load-time index, so they are populated whether or not the MOF SDK exists.
+function ModOptions.valueRows() return VALUE_ROWS end
+function ModOptions.rowFor(key) return ROW_BY_KEY[key] end
+
+-- coerce + clamp: THE one place a value is judged against its row. A menu that
+-- rejects out-of-range input at the keyboard (DarnMenu does) still has to come
+-- through here, because its file can be hand-edited afterwards.
+ModOptions.coerceValue = coerce
+
+-- The value a row currently carries in the live Config; nil when config.lua
+-- does not declare the key. The slot walk itself stays private.
+function ModOptions.currentValue(key)
+    local t, last = slotOf(key)
+    if t == nil then return nil end
+    return t[last]
+end
+
+-- values -> live Config, plus the restart rows to announce. Shared with the MOF
+-- path deliberately: restartAnnounced is ONE set per session, so a row already
+-- announced by one menu is not announced a second time by the other.
+ModOptions.applyValues = applyValues
+
+-- The canonical store's ONE writer, and it takes CHANGES: the keys that moved,
+-- merged over whatever the file already holds. A caller never has to read the
+-- store first and never has to hand back keys it does not own - that merge is
+-- inside, so both menus get it and neither can truncate the file.
+ModOptions.writeCache = writeCache
+
+-- The store as a table of known keys (raw values), for a caller that wants to
+-- look rather than write.
+ModOptions.readCache = readCacheValues
+
+-- Presence only, for darnmenu.lua's boot seed: "the player has a store" and
+-- "the store is empty" are different answers and only this one distinguishes
+-- them.
+ModOptions.cacheExists = cacheExists
 
 return ModOptions
