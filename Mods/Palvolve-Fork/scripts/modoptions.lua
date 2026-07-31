@@ -44,7 +44,7 @@ local ModOptions = {}
 local MOD_NAME = "Palvolve"
 local SCHEMA_ID = "Palvolve-Fork"     -- stable forever: it names the framework's
                                       -- settings file (<id>.ini)
-local SCHEMA_VERSION = 196            -- integer, tracks Config.modVersion 1.9.6.
+local SCHEMA_VERSION = 197            -- integer, tracks Config.modVersion 1.9.7.
                                       -- PURELY INFORMATIONAL: the framework
                                       -- writes it into a comment line at the top
                                       -- of <id>.ini and never reads or compares
@@ -303,7 +303,7 @@ local ROWS = {
         -- mid-session - a live flip would serve stale price lists.
         key = "costs.enabled", type = "boolean", default = false,
         mode = "restart", label = "Material Costs",
-        desc = "Next launch. Charges materials on top of the stone.",
+        desc = "Next launch. Adds drop-table material bills.",
     },
     {
         key = "stoneNames.primedNaming", type = "boolean", default = true,

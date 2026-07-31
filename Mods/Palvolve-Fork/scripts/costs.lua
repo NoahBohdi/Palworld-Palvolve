@@ -6,9 +6,13 @@
 --   evolution/funchain: evolution stone + materials from the BASE pal's drops
 --   adaptation:         per-element adaptation stone + materials from the
 --                       TARGET form's drops
--- Materials come from the runtime drop database when its out-param
--- marshaling works, otherwise from the baked drops_static.lua.
--- Per-pair `materials` in the config override the derivation entirely.
+-- DERIVED materials come from the runtime drop database when its out-param
+-- marshaling works, otherwise from the baked drops_static.lua - and the
+-- Config.costs.enabled switch gates that derivation, nothing else.
+-- A per-pair `materials` list in the config is not one of the derivation's
+-- outputs, it REPLACES it: like `free = true` it is part of the pair's own
+-- design, so it charges whether the switch is on or off. A tree that prices
+-- one specific evolution in a named item still prices it with materials off.
 
 local Config = require("config")
 local Elements = require("elements")
@@ -254,7 +258,10 @@ function Costs.resolve(pair, level, worldCtx)
     -- either/or VARIANTS may price differently (e.g. one carries
     -- materials = {}), and a from>to:level key alone would hand one
     -- variant's cached list to the other - hiding a free variant from the
-    -- auto-evolve gates, or pricing a costed one as free.
+    -- auto-evolve gates, or pricing a costed one as free. That materials
+    -- segment is load-bearing in BOTH switch states, since an explicit list
+    -- charges on its own: with the derivation off, two same-target variants
+    -- that differ ONLY in carrying one would otherwise key identically.
     local cacheKey = pair.from .. ">" .. pair.to
         .. ":" .. tostring(pair.stone)
         .. (pair.materials and (":" .. tostring(pair.materials)) or "")
@@ -291,10 +298,20 @@ function Costs.resolve(pair, level, worldCtx)
             })
         end
     end
-    if Config.costs.enabled then
+    -- An explicit per-pair list is the pair's OWN price, deliberately authored
+    -- alongside its `free`/`stone` fields, and charges regardless of the global
+    -- material switch - which gates only the DERIVED drop-table bill below.
+    -- (So a pair listing a named item stays costed with materials off, and an
+    -- empty `materials = {}` stays the pair's way of buying out of the bill.)
+    local mats = nil
+    if pair.materials then
+        mats = pair.materials
+    elseif Config.costs.enabled then
         -- adaptation prices from the TARGET form, evolutions from the BASE
         local matSource = (pair.stone == "adaptation") and pair.to or pair.from
-        local mats = pair.materials or materialsFor(matSource, level, worldCtx)
+        mats = materialsFor(matSource, level, worldCtx)
+    end
+    if mats then
         for _, m in ipairs(mats) do
             -- a per-pair `materials` entry may name its own item; without one
             -- the id alone travels and labelOf localizes it, falling back to

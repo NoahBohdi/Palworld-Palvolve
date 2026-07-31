@@ -86,7 +86,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.6",
+    modVersion = "1.9.7",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -409,11 +409,12 @@ local Config = {
         classicAdaptation = "Adaptation Stone",
     },
 
-    -- Material costs on top of the stone. Materials derive from drop tables
-    -- (evolutions price the BASE pal's drops, adaptations the TARGET form's);
-    -- a per-pair `materials = { { id = "...", count = n }, ... }` overrides.
-    -- Off by default: the stone + essence chain already carries the price,
-    -- extra per-pal materials are opt-in for players who want more grind.
+    -- Material costs on top of the stone. DERIVED materials come from drop
+    -- tables (evolutions price the BASE pal's drops, adaptations the TARGET
+    -- form's), and `enabled` gates exactly that derivation. An explicit
+    -- per-pair `materials = { { id = "...", count = n }, ... }` is part of
+    -- the pair's own design and charges whether the switch is on or off.
+    -- Off by default: the stone + essence chain already carries the price.
     costs = {
         enabled = false,
         slots = 2,        -- max distinct material types taken from a drop row

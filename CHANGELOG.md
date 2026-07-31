@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.9.7] - 2026-07-31 (community build, with the author's permission)
+
+### Changed
+
+- **A named price is always a real price.** A pair in the evolution map can carry an explicit `materials = { { id = "...", count = n }, ... }` list - its own bill of goods, in whatever items the tree's author names. Until now that list only charged while the Material Costs switch was on, which conflated two different things: the switch generates material bills *derived from drop tables* across every costed pair, while a per-pair list is a deliberate piece of one evolution's design. They are now properly separate - an explicit list charges whether the switch is on or off (and such a pair is never treated as free, so it can never auto-fire), while the switch keeps gating exactly what it generates: the derived bills. An empty list (`materials = {}`) remains the documented buy-out that silences the derived bill for one pair. No shipped configuration changes price; this matters only to maps that name their own materials - say, an alien line that demands meteorite fragments.
+
 ## [1.9.6] - 2026-07-31 (community build, with the author's permission)
 
 ### Added
