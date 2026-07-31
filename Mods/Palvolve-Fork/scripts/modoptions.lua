@@ -89,60 +89,51 @@ local ROWS = {
     {
         key = "autoEvolve.enabled", type = "boolean", default = true,
         mode = "restart", label = "Auto-Evolve",
-        desc = "Next launch. Your summoned pal takes free evolutions on its"
-            .. " own, no confirm key. Costed pairs never auto-fire.",
+        desc = "Next launch. Only free pairs; costed ones never auto-fire.",
     },
     {
         key = "autoEvolve.basePals", type = "boolean", default = true,
         mode = "restart", label = "Base Workers Auto-Evolve",
-        desc = "Next launch. Host only. Camp workers transform on the spot"
-            .. " at the level of a free, condition-less pair.",
+        desc = "Next launch. Host only. Workers transform where they stand.",
     },
     {
         key = "autoEvolve.cooldownSeconds", type = "integer", default = 30,
         minimum = 0, maximum = 600, step = 5,
         mode = "live", label = "Auto-Evolve Cooldown (s)",
-        desc = "Spacing between attempts on the same pal. The default clears"
-            .. " the longest sequence, so evolutions cannot overlap.",
+        desc = "Per pal. The default outlasts the longest sequence.",
     },
     {
         key = "withdrawCancels", type = "boolean", default = true,
         mode = "live", label = "Withdraw Cancels Evolution",
-        desc = "Recalling a pal mid-dissolve aborts it and refunds the stone"
-            .. " and materials. Single player and co-op host only.",
+        desc = "Refunds the stone and materials. Not on a co-op client.",
     },
     {
         key = "unlockCatchTech", type = "boolean", default = true,
         mode = "live", label = "Unlock Catch Techs",
-        desc = "Evolving unlocks the new species' catch-gated technologies"
-            .. " (saddle, Pal gear), just as capturing one would.",
+        desc = "Evolving counts as a capture: saddle and Pal gear unlock.",
     },
     {
         key = "evolveProtection.enabled", type = "boolean", default = true,
         mode = "live", label = "Transformation Protection",
-        desc = "An evolving pal cannot be killed while the sequence runs and"
-            .. " always ends at full HP, even under fire.",
+        desc = "The pal cannot be killed mid-sequence and ends at full HP.",
     },
     {
         key = "confirmKey", type = "keybind", default = "F2",
         mode = "restart", label = "Confirm Key",
-        desc = "Next launch. First press checks and announces the evolution,"
-            .. " second press confirms it.",
+        desc = "Next launch. First press announces, second confirms.",
     },
 
     { key = "section.wild", type = "section", label = "Wild World" },
     {
         key = "primedPals.enabled", type = "boolean", default = true,
         mode = "restart", label = "Primed Pals",
-        desc = "Next launch. Host only. A wild pal at an evolution's level"
-            .. " may be primed: drop its HP in a fight and it evolves.",
+        desc = "Next launch. Host only. Hurt one in a fight and it evolves.",
     },
     {
         key = "primedPals.chance", type = "integer", default = 10,
         minimum = 0, maximum = 100, step = 1,
         mode = "live", label = "Primed Chance (%)",
-        desc = "Host only. Share of eligible wild pals that are primed. The"
-            .. " roll is fixed per pal and survives save and load.",
+        desc = "Host only. The roll is fixed per pal and survives a reload.",
     },
     {
         key = "primedPals.hpThreshold", type = "number", default = 0.35,
@@ -154,14 +145,12 @@ local ROWS = {
         key = "primedPals.telegraphMs", type = "integer", default = 1800,
         minimum = 400, maximum = 10000, step = 100,
         mode = "live", label = "Primed Telegraph (ms)",
-        desc = "Host only. Catch window before the swap: sphere it now for the"
-            .. " UN-evolved form, or wait and face the evolved one.",
+        desc = "Host only. Sphere it in this window for the UN-evolved form.",
     },
     {
         key = "wildLevelLimit.enabled", type = "boolean", default = true,
         mode = "restart", label = "Wild Level Limit",
-        desc = "Next launch. Host only. A wild pal that rolled a species too"
-            .. " advanced for its level is fixed before it spawns.",
+        desc = "Next launch. Host only. Fixed at spawn, before you see it.",
     },
     {
         key = "wildLevelLimit.mode", type = "enum", default = "devolve",
@@ -170,73 +159,62 @@ local ROWS = {
             { value = "levelFloor", label = "Raise the level instead" },
         },
         mode = "restart", label = "Wild Limit Mode",
-        desc = "Next launch. Host only. Spawn the stage its level allows, or"
-            .. " keep the species and raise the level to its floor.",
+        desc = "Next launch. Host only. How the limit above is applied.",
     },
     {
         key = "wildLevelLimit.genderFaithful", type = "boolean", default = true,
         mode = "restart", label = "Gender-Faithful Spawns",
-        desc = "Next launch. Host only. A species whose every ancestry path"
-            .. " demands one gender spawns wild only as that gender.",
+        desc = "Next launch. Host only. One-gender lines spawn that gender.",
     },
     {
         key = "wildLevelLimit.npcOtomo", type = "boolean", default = true,
         mode = "restart", label = "Apply to NPC Pals",
-        desc = "Next launch. Host only. Guard, merchant and faction pals obey"
-            .. " the same floors and gender rules. Story NPCs exempt.",
+        desc = "Next launch. Host only. Guards and merchants; not story NPCs.",
     },
     {
         key = "wildLevelLimit.exemptAlphas", type = "boolean", default = true,
         mode = "restart", label = "Exempt Alphas",
-        desc = "Next launch. Host only. Field bosses keep whatever the game"
-            .. " rolled for them.",
+        desc = "Next launch. Host only. Field bosses keep the game's roll.",
     },
     {
         key = "wildLevelLimit.includeAdaptations", type = "boolean",
         default = true, mode = "restart", label = "Include Adaptations",
-        desc = "Next launch. Host only. Adaptations gate wild spawns like"
-            .. " evolutions do. Funchain links never gate either way.",
+        desc = "Next launch. Host only. Adaptations count as evolutions here.",
     },
 
     { key = "section.eggs", type = "section", label = "Eggs" },
     {
         key = "eggFilter.enabled", type = "boolean", default = true,
         mode = "restart", label = "Egg Filter",
-        desc = "Next launch. Host only. Eggs only ever hatch base forms; an"
-            .. " evolved one is turned back into its base species.",
+        desc = "Next launch. Host only. Eggs only ever hatch base forms.",
     },
     {
         key = "eggFilter.gateCrossAdaptations", type = "boolean", default = true,
         mode = "restart", label = "Gate Cross-Species Adaptations",
-        desc = "Next launch. Host only. An adaptation that changes species"
-            .. " gates eggs; same-species element variants stay exempt.",
+        desc = "Next launch. Host only. Same-species variants stay exempt.",
     },
 
     { key = "section.prompts", type = "section", label = "Prompts" },
     {
         key = "evolveNotify.enabled", type = "boolean", default = true,
         mode = "live", label = "Evolution Prompts",
-        desc = "Only your own pals announce their evolution in the game's"
-            .. " notice feed. Wild and primed ones stay silent.",
+        desc = "Your own pals only; wild and primed ones stay silent.",
     },
     {
         key = "evolveNotify.chatFallback", type = "boolean", default = true,
         mode = "live", label = "Chat Line Backup",
-        desc = "A private chat line beside the notice. A mod cannot tell"
-            .. " whether the notice appeared, so this is the guarantee.",
+        desc = "A private line, because a mod cannot see the notice land.",
     },
     {
         key = "evolveNotify.flavorLine", type = "boolean", default = true,
         mode = "live", label = "Pre-Evolution Beat",
-        desc = "The anime beat: \"What's this? <name> is evolving?\" lands"
-            .. " before the transformation, by the lead time below.",
+        desc = "The anime beat: \"What's this? <name> is evolving?\"",
     },
     {
         key = "evolveNotify.flavorLeadMs", type = "integer", default = 1500,
         minimum = 0, maximum = 5000, step = 100,
         mode = "live", label = "Beat Lead Time (ms)",
-        desc = "Pause between that line and the evolution. The pal acts"
-            .. " normally through it; 0 keeps the line but no pause.",
+        desc = "0 keeps the line but removes the pause.",
     },
 
     { key = "section.presentation", type = "section", label = "Presentation" },
@@ -252,64 +230,55 @@ local ROWS = {
     {
         key = "digimon.elementColors", type = "boolean", default = true,
         mode = "live", label = "Element Colors",
-        desc = "Tint bursts and glow with the pals' elements: old form on"
-            .. " dissolve, new at reveal. Off drops the element layer.",
+        desc = "Old form's element on dissolve, new form's at reveal.",
     },
 
     { key = "section.menus", type = "section", label = "Menus" },
     {
         key = "palpediaEvolutions.enabled", type = "boolean", default = true,
         mode = "restart", label = "Palpedia Evolutions Tab",
-        desc = "Next launch. A tab beside Stats and Habitat lists what a"
-            .. " species evolves into and what each target needs.",
+        desc = "Next launch. Beside Stats and Habitat; each target's needs.",
     },
     {
         key = "palpediaEvolutions.toggleKey", type = "keybind", default = "V",
         mode = "restart", label = "Palpedia Tab Key",
-        desc = "Next launch. Toggles the Evolutions tab; it acts only while"
-            .. " the Palpedia is open.",
+        desc = "Next launch. Acts only while the Palpedia is open.",
     },
     {
         key = "palpediaEvolutions.textScale", type = "number", default = 0.8,
         minimum = 0.4, maximum = 1.5, step = 0.05,
         mode = "live", label = "Palpedia Text Scale",
-        desc = "Render scale of the panel's lines (1 = the game's default"
-            .. " size). The tab label itself is never scaled.",
+        desc = "1 is the game's own size. The tab label never scales.",
     },
     {
         key = "statusEvolutions.enabled", type = "boolean", default = false,
         mode = "restart", label = "Status Page Evolutions",
-        desc = "Next launch. Also lists evolutions on the pal detail overlay"
-            .. " and the Party tab. Superseded by the Palpedia tab.",
+        desc = "Next launch. Superseded by the Palpedia tab above.",
     },
 
     { key = "section.costs", type = "section", label = "Costs & Naming" },
     {
         key = "costs.enabled", type = "boolean", default = false,
         mode = "live", label = "Material Costs",
-        desc = "Charge drop-table materials on top of the stone. Off by"
-            .. " default: the stone and essence chain is already the price.",
+        desc = "Charges drop-table materials on top of the stone.",
     },
     {
         key = "stoneNames.primedNaming", type = "boolean", default = true,
         mode = "restart", label = "Primed Stone Naming",
-        desc = "Next launch. Stones become Unprimed / Primed Evolution Stone."
-            .. " Off restores the classic names.",
+        desc = "Next launch. Stones become Unprimed / Primed Evolution Stone.",
     },
 
     { key = "section.advanced", type = "section", label = "Advanced" },
     {
         key = "worksuitRefresh", type = "boolean", default = true,
         mode = "live", label = "Work Suitability Refresh",
-        desc = "Update a pal's work ranks at the species swap instead of at"
-            .. " the next world load. The save is unaffected.",
+        desc = "Work ranks update at the swap, not at the next world load.",
     },
     {
         key = "techLevelCap", type = "integer", default = 10,
         minimum = 1, maximum = 100, step = 1,
         mode = "restart", label = "Workbench Unlock Level",
-        desc = "Next launch. Technology stage the Pal Alchemy Workbench"
-            .. " unlocks at. The stage shown updates one launch later.",
+        desc = "Next launch. The stage shown catches up one launch later.",
     },
     {
         -- LIVE, but only half of what it drives is: the extra log detail is
@@ -318,8 +287,7 @@ local ROWS = {
         -- cannot be started mid-session. The description says so.
         key = "devMode", type = "boolean", default = false,
         mode = "live", label = "Developer Logging",
-        desc = "Extra detail in the UE4SS log immediately; the diagnostic"
-            .. " modules start at the next launch. For bug reports.",
+        desc = "Extra log detail immediately; diagnostic modules next launch.",
     },
 }
 
