@@ -38,6 +38,7 @@ local Conditions = require("conditions")
 --   in-session work-suitability refresh at evolve ....... worksuitRefresh
 --   saddle-tech census dump (RETIRED on build 933,
 --     switch inert - see the declaration below) ......... techCensus
+--   workbench unlock level (applies next launch) ........ techLevelCap
 --   withdraw-to-cancel (recall aborts + refunds) ........ withdrawCancels
 --   status-page evolution list .......................... statusEvolutions.enabled
 --   Palpedia Evolutions tab ............................. palpediaEvolutions.enabled
@@ -66,7 +67,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.8.9",
+    modVersion = "1.9.0",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -82,6 +83,14 @@ local Config = {
     -- the record). The module no-ops regardless of this flag now; it stays
     -- for config compatibility and for a future build's revalidation run.
     techCensus = false,
+
+    -- Workbench unlock level: the technology stage the Pal Alchemy Workbench is
+    -- unlocked at (1-100). This is PalSchema DATA, read once when PalSchema
+    -- loads, so it can never change for the running session - techlevel.lua
+    -- rewrites the data half's building file at every launch and the new stage
+    -- applies at the NEXT one. The same pass repairs the value after a
+    -- reinstall replaced the data half with its shipped default.
+    techLevelCap = 10,
 
     -- Unlock the catch-gated technologies (saddle, Pal gear) of the target species when a
     -- pal evolves, the same way capturing one would. Needs the native companion in
@@ -1840,7 +1849,14 @@ end
 -- primedNaming = false preset flip PER KEY (renaming one stone must not pin
 -- the other to the primed default). Module scope - the resolution runs even
 -- when no user file exists.
+--
+-- Also read by costs.lua (same table, filled by the merge below): the primed
+-- preset's strings are exactly what the data half registers as the item names,
+-- so a cost line can safely take the game's own LOCALIZED name there - but a
+-- name the user set explicitly is a deliberate override OF that data half and
+-- has to beat it.
 local userNamedStones = {}
+Config.stoneNames.userNamed = userNamedStones
 
 -- Optional user overlay: the configurator at palvolve.doodesch.de generates
 -- a config_user.lua. It replaces the pair map wholesale and merges a
@@ -1920,6 +1936,18 @@ if user then
     end
     if user.techCensus ~= nil then
         Config.techCensus = user.techCensus == true
+    end
+    -- Integer 1..100, clamped HERE and not at the read site: the read site
+    -- REWRITES a data file, so a stray 0, a float or a string must never reach
+    -- it. Anything that is not a number leaves the default standing.
+    if user.techLevelCap ~= nil then
+        local cap = tonumber(user.techLevelCap)
+        if cap then
+            cap = math.floor(cap)
+            if cap < 1 then cap = 1 end
+            if cap > 100 then cap = 100 end
+            Config.techLevelCap = cap
+        end
     end
     if user.worksuitRefresh ~= nil then
         Config.worksuitRefresh = user.worksuitRefresh == true

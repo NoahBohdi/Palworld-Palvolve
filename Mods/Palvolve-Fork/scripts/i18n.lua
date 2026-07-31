@@ -82,6 +82,43 @@ function I18n.msg(key, ...)
     return okEn and formattedEn or key
 end
 
+-- Localized item name through the game's own text system, so cost lines read
+-- "Pal Souls" instead of the raw "PalUpgradeStone". The fork's own items go the
+-- same way, because the PalSchema data half registers them with an ITEM_NAME_
+-- key like any other item - which is what makes a cost line follow the player's
+-- language instead of always printing the English config string.
+--
+-- Returns name, resolved. The flag matters for callers that decorate the name
+-- themselves: the per-element primed stones already carry their element in the
+-- registered name ("Primed Evolution Stone (Fire)"), so adding it again reads as
+-- "(Fire) (Fire)". Only the undecorated fallback needs the suffix.
+local itemNameCache = {}
+function I18n.itemName(id, fallback)
+    if type(id) ~= "string" or id == "" then return fallback or id, false end
+    local cached = itemNameCache[id]
+    if cached then return cached, true end
+    local name = nil
+    pcall(function()
+        local mdt = StaticFindObject("/Script/Pal.Default__PalMasterDataTablesUtility")
+        local ctx = FindFirstOf("PalPlayerCharacter")
+        if not (mdt and mdt:IsValid() and ctx and ctx:IsValid()) then return end
+        -- EPalLocalizeTextCategory::ItemName = 11
+        local txt = mdt:GetLocalizedText(ctx, 11, FName("ITEM_NAME_" .. id))
+        if txt then
+            local s = txt:ToString()
+            -- An unknown key comes back as the key itself. Accepting that would
+            -- print "ITEM_NAME_Foo" to the player, cache it for the session, and
+            -- report the lookup as resolved so callers skip their own fallback.
+            if s and s ~= "" and s:sub(1, 10) ~= "ITEM_NAME_" then name = s end
+        end
+    end)
+    -- only successful lookups are cached, so a call made before the world is up
+    -- retries later; the cache dies with the Lua state on restart
+    if name then itemNameCache[id] = name end
+    if name then return name, true end
+    return fallback or id, false
+end
+
 -- localized label for a boolean condition id (nil when unknown)
 function I18n.condition(id)
     local cat = catalogFor(I18n.lang())

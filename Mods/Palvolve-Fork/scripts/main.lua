@@ -31,6 +31,17 @@ if Role.isDedicated() then
     Log("dedicated server detected: UI modules disabled")
 end
 
+-- Workbench unlock stage: PalSchema data, so this only rewrites the data half's
+-- building file and the new stage applies at the NEXT start. Runs on every
+-- launch, which also repairs the value after a reinstall replaced the PalSchema
+-- folder with its shipped default. Ahead of the core on purpose: it is pure
+-- file I/O with no world state behind it, and a failure must not be able to
+-- ride along on anything the core does.
+do
+    local okTech, errTech = pcall(function() require("techlevel").apply() end)
+    if not okTech then Log("tech level: " .. tostring(errTech)) end
+end
+
 -- Evolution core
 local Evolution = nil
 local okCore, errCore = pcall(function()

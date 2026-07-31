@@ -111,35 +111,111 @@ end
 -- may be offline and has no controller at all - and it must unlock the same
 -- technologies the identical pair unlocks through F2, or the same evolution
 -- would leave the saddle craftable or not depending on which path produced it.
-local nativeMissingLogged = false
-local function unlockCatchTech(targetId, who)
-    if not Config.unlockCatchTech then return end
+--
+-- The companion's API grew a THIRD parameter (playerStateName) for dedicated
+-- servers, where the PlayerState uid this process replicated can be empty or
+-- stale: named the state OBJECT, the native side reads the uid off the
+-- authority's own object instead of trusting ours. Both still travel - it
+-- prefers the state and falls back to the uid - and the extra argument is
+-- harmlessly ignored by the OLD companion build, which is the one a fork
+-- install may still be carrying. So nothing here may assume the new resolution
+-- happened: the uid stays the primary identity on every path.
+local unlockCatchTech
+do
+    local nativeMissingLogged = false
+    -- Keyed by player, not a single flag: on a dedicated server one shared flag would
+    -- let the first player to hit a failure consume the notice for everyone else.
+    local techUnlockNoticeSent = {}
 
-    -- Without the companion the evolution itself is unaffected: skip quietly, note it once.
-    if type(PalvolveNative_UnlockCaptureRecord) ~= "function" then
-        if not nativeMissingLogged then
-            nativeMissingLogged = true
-            Log("Native companion missing - catch-gated technologies stay locked for this session")
+    -- An unset uid reads as all zeros ("00000000-..."), which is not an identity at
+    -- all: it matches no record, and handing it over as an authoritative player would
+    -- point the unlock at whatever the native resolves for a blank guid. Treated
+    -- exactly like "no uid" - the fork's proven nil, which the companion reads as
+    -- "the player who asked".
+    local function isZeroUidString(s)
+        return s == nil or s == "" or s:match("^[0%-]+$") ~= nil
+    end
+
+    function unlockCatchTech(targetId, who)
+        if not Config.unlockCatchTech then return end
+
+        -- Without the companion the evolution itself is unaffected: skip quietly, note it once.
+        if type(PalvolveNative_UnlockCaptureRecord) ~= "function" then
+            if not nativeMissingLogged then
+                nativeMissingLogged = true
+                Log("Native companion missing - catch-gated technologies stay locked for this session")
+            end
+            return
         end
-        return
-    end
 
-    local uid
-    if type(who) == "string" then
-        uid = who ~= "" and who or nil
-    else
+        local uid, playerCtx
+        if type(who) == "string" then
+            uid = who
+        else
+            playerCtx = who
+            pcall(function()
+                if playerCtx and playerCtx.playerUId then uid = guidString(playerCtx.playerUId) end
+            end)
+        end
+        if isZeroUidString(uid) then
+            if not playerCtx then
+                -- bare-uid caller (base sweep) with a zeroed owner: an
+                -- UNADDRESSED unlock would land on whichever player the
+                -- companion resolves by default - the exact outcome the base
+                -- call site forbids. Skip the call outright (review catch);
+                -- only a ctx-bearing caller may fall through to nil, where
+                -- the companion resolves identity from the state name.
+                Log(string.format(
+                    "Catch-tech unlock skipped for %s: owner uid is zero",
+                    tostring(targetId)))
+                return
+            end
+            uid = nil
+        end
+
+        -- Only the playerCtx paths can name a PlayerState; the base sweep holds a bare
+        -- uid for an owner who may not be in the process at all. Empty string = "not
+        -- given", the value the companion expects when the caller has no state to name.
+        local stateName = ""
         pcall(function()
-            if who and who.playerUId then uid = guidString(who.playerUId) end
+            local ps = playerCtx and playerCtx.playerState
+            if ps and ps:IsValid() then stateName = ps:GetFName():ToString() end
         end)
-    end
 
-    local called, ok, msg = pcall(PalvolveNative_UnlockCaptureRecord, targetId, uid)
-    if not called then
-        Log(string.format("Catch-tech unlock errored for %s: %s", tostring(targetId), tostring(ok)))
-    elseif ok then
-        Log(string.format("Catch-tech unlocked for %s (%s)", tostring(targetId), tostring(msg)))
-    else
-        Log(string.format("Catch-tech unlock skipped for %s: %s", tostring(targetId), tostring(msg)))
+        local called, ok, msg = pcall(PalvolveNative_UnlockCaptureRecord, targetId, uid, stateName)
+        if not called then
+            Log(string.format("Catch-tech unlock errored for %s: %s", tostring(targetId), tostring(ok)))
+            -- the errored branch earns the notice too (review catch): if a
+            -- future companion rejects an argument shape outright, the player
+            -- must still hear about the lost unlock - same one-shot gating as
+            -- the skipped branch below
+            local noticeKey = uid or "unresolved"
+            if playerCtx and not techUnlockNoticeSent[noticeKey] then
+                techUnlockNoticeSent[noticeKey] = true
+                pcall(function() Role.chat(playerCtx, I18n.msg("techUnlockFailed")) end)
+            end
+        elseif ok then
+            Log(string.format("Catch-tech unlocked for %s (%s)", tostring(targetId), tostring(msg)))
+        else
+            Log(string.format("Catch-tech unlock skipped for %s: %s", tostring(targetId), tostring(msg)))
+            -- Species that share a Paldeck slot with their base (Gumoss Botan) have no
+            -- own EPalTribeID, so the game keeps no capture record for them and there
+            -- are no catch-gated recipes to unlock. Nothing is wrong there, so the
+            -- player is not asked to report it - unlike a missing enum, which breaks
+            -- every species and does count as a failure. The companion distinguishes
+            -- the two in its message.
+            local noRecordSlot = type(msg) == "string"
+                and msg:find("no EPalTribeID entry", 1, true) ~= nil
+            -- The evolution itself worked, so a real failure costs the player one
+            -- private line per session; without it it only ever reaches the log. The
+            -- base sweep has nobody to tell (offline owner, no controller), so it
+            -- never burns the one-shot the same player's F2 evolution still needs.
+            local noticeKey = uid or "unresolved"
+            if playerCtx and not noRecordSlot and not techUnlockNoticeSent[noticeKey] then
+                techUnlockNoticeSent[noticeKey] = true
+                pcall(function() Role.chat(playerCtx, I18n.msg("techUnlockFailed")) end)
+            end
+        end
     end
 end
 
@@ -486,18 +562,136 @@ end
 
 -- ---------------------------------------------------------------- snapshots (rollback)
 
--- Persisted as executable Lua (simplest robust format without a JSON lib).
+-- Recalls and re-summons the pal after a rollback so the MODEL follows the
+-- species back. The parameter write alone is invisible: a spawned actor keeps
+-- the mesh it was built with, so without this the player has to recall the pal
+-- by hand to see the restored form.
+--
+-- Local player only, and only for the pal that is actually out: a remote client
+-- on a dedicated server drives its own presentation, and reaching into its
+-- otomo lifecycle from the host belongs to the evolve path's phase signals, not
+-- here. Every step is optional - the revert has already happened when this
+-- runs, so a decline costs nothing but a manual recall.
+local function resummonAfterRollback(playerCtx, param)
+    -- Every exit names its reason: this sequence has half a dozen legitimate
+    -- ways to decline, and a silent decline reads exactly like a broken one.
+    local function bail(reason)
+        Log("Resummon skipped: " .. reason)
+        return false
+    end
+    if not (playerCtx and playerCtx.pc and playerCtx.pc:IsValid()) then
+        return bail("no player controller")
+    end
+    if playerCtx.isLocal == false then
+        return bail("remote player, client drives its own otomo")
+    end
+
+    local holder = findHolderFor(playerCtx, nil)
+    if not (holder and holder:IsValid()) then return bail("no otomo holder") end
+    local mgr = findManager(playerCtx.pc)
+    if not mgr then return bail("no character manager") end
+
+    -- Party slot of an individual, via its handle. Both calls hand back plain
+    -- values (an object pointer and an int), so neither can hit the
+    -- struct-by-value return that faults natively past a pcall.
+    local function slotOf(p)
+        if not (p and p:IsValid()) then return -1 end
+        local slot = -1
+        pcall(function()
+            local handle = mgr:GetIndividualHandleFromCharacterParameter(p)
+            slot = holder:GetSlotIndexByIndividualHandle(handle)
+        end)
+        if type(slot) ~= "number" then return -1 end
+        return slot
+    end
+
+    local slot = slotOf(param)
+    if slot < 0 then return bail("pal has no party slot") end
+
+    -- Only act when this exact pal is the one that is out. Identified by SLOT
+    -- index, not by comparing the two parameter objects: those come back as
+    -- separate Lua wrappers and equality between them is the binding's
+    -- business, not something a presentation step may depend on. Slots are ints.
+    local spawned, spawnedSlot = nil, -1
+    pcall(function() spawned = holder:TryGetSpawnedOtomo() end)
+    if not (spawned and spawned:IsValid()) then return bail("no pal is out") end
+    pcall(function()
+        local sp = spawned.CharacterParameterComponent:GetIndividualParameter()
+        if sp and sp:IsValid() then spawnedSlot = slotOf(sp) end
+    end)
+    if spawnedSlot < 0 or spawnedSlot ~= slot then
+        return bail(string.format("a different pal is out (slot %g, rolled back %g)",
+            spawnedSlot, slot))
+    end
+
+    local okOff, errOff = pcall(function() holder:InactivateCurrentOtomo() end)
+    if not okOff then return bail("recall failed: " .. tostring(errOff)) end
+
+    -- The recall needs a moment before the slot loads again: ONE delayed shot
+    -- (never ExecuteWithDelay), and the LATCH is what makes it one - a body
+    -- that outlives its interval is re-entered before `return true` retires
+    -- the loop (crash #7), so the return is the tidy-up and the latch is the
+    -- guarantee. Nothing keeps ticking if the reload does not take.
+    local fired = false
+    LoopAsync(700, function()
+        if fired then return true end
+        fired = true
+        ExecuteInGameThread(function()
+            local ok, err = pcall(function()
+                if not (holder and holder:IsValid()
+                    and playerCtx.pc and playerCtx.pc:IsValid()) then return end
+                playerCtx.pc:SetOtomoSlot(slot)
+                holder:SpawnOtomoByLoad(slot)
+            end)
+            if ok then
+                Log(string.format("Resummoned slot %g after rollback", slot))
+            else
+                Log("Resummon failed: " .. tostring(err))
+            end
+        end)
+        return true
+    end)
+    return true
+end
+
+-- Rollback reaches back to the start of this session and no further.
+--
+-- Restore points live in memory. The file is still written, as executable Lua
+-- (simplest robust format without a JSON lib), so this session's restore points
+-- stay inspectable from outside the game - but it is never read back: a
+-- rollback now hands the evolution's PRICE back, and a restore point that
+-- outlived the session would refund materials priced at a level the pal has
+-- long since left, on an individual that may have been bred, traded or
+-- re-evolved in between. Undoing what you just did is the promise; undoing
+-- your history is not.
 local snapshots = {}
 
 local function loadSnapshots()
-    local ok = pcall(function()
-        local chunk = loadfile(STATE_FILE)
-        if chunk then
-            local data = chunk()
-            if type(data) == "table" then snapshots = data end
-        end
+    snapshots = {}
+    -- Start the file over so old entries can never be mistaken for this
+    -- session's. Truncating the whole file is exactly right and no wider than
+    -- intended: saveSnapshots is its ONLY writer and snapshot rows are all it
+    -- ever holds (the stage crumb is a sibling file, autoSnooze is memory-only).
+    -- The file exists from the second launch onwards, so its mere presence says
+    -- nothing; only a file WITH entries means something was actually discarded.
+    local existed, hadEntries = false, false
+    pcall(function()
+        local f = io.open(STATE_FILE, "r")
+        if not f then return end
+        existed = true
+        local body = f:read("*a") or ""
+        f:close()
+        hadEntries = body:find("{ key =", 1, true) ~= nil
     end)
-    if not ok then snapshots = {} end
+    if existed then
+        pcall(function()
+            local f = io.open(STATE_FILE, "w")
+            if f then f:write("return {\n}\n"); f:close() end
+        end)
+    end
+    if hadEntries then
+        Log("Rollback restore points from earlier sessions discarded - rollback covers this session")
+    end
 end
 
 local function saveSnapshots()
@@ -505,11 +699,18 @@ local function saveSnapshots()
         local f = assert(io.open(STATE_FILE, "w"))
         f:write("return {\n")
         for _, s in ipairs(snapshots) do
+            local cost = ""
+            for _, c in ipairs(s.cost or {}) do
+                -- floored: material counts come from the user config verbatim,
+                -- and "%d" on a non-integral number raises rather than rounds
+                cost = cost .. string.format("{ id = %q, count = %d }, ",
+                    c.id, math.floor(tonumber(c.count) or 0))
+            end
             f:write(string.format(
-                "  { key = %q, from = %q, to = %q, level = %d, nickname = %q, ivHP = %d, ivMelee = %d, ivShot = %d, ivDefense = %d, uid = %q },\n",
+                "  { key = %q, from = %q, to = %q, level = %d, nickname = %q, ivHP = %d, ivMelee = %d, ivShot = %d, ivDefense = %d, uid = %q, cost = { %s} },\n",
                 s.key or "", s.from, s.to, s.level, s.nickname or "",
                 s.ivHP or -1, s.ivMelee or -1, s.ivShot or -1, s.ivDefense or -1,
-                s.uid or ""))
+                s.uid or "", cost))
         end
         f:write("}\n")
         f:close()
@@ -1855,7 +2056,8 @@ local function performEvolution(p)
         txn, failedItem = Costs.beginTransaction(playerCtx, costList)
         if not txn then
             local msg = string.format("Evolution aborted: %dx %s not available/consumable",
-                failedItem and failedItem.count or 0, failedItem and failedItem.label or "?")
+                math.floor(tonumber(failedItem and failedItem.count) or 0),
+                Costs.labelOf(failedItem))
             Log(msg)
             finishAbort()
             return false, msg
@@ -2069,6 +2271,21 @@ local function performEvolution(p)
         -- heal on close is legitimate (pre-swap aborts skip it)
         if prot then prot.swapCommitted = true end
 
+        -- What this evolution ACTUALLY charged, so a rollback can hand it back.
+        -- Recorded here rather than re-derived at rollback time: material
+        -- prices are level-banded and the pal's level has moved on by then.
+        -- Gated on the transaction, not on the list: txn is non-nil exactly
+        -- when something was consumed (an empty list never opens one), so a
+        -- free evolution records an empty list and refunds nothing. Bare
+        -- id+count rows - the shape saveSnapshots serializes.
+        local paidCost = {}
+        if txn then
+            for _, c in ipairs(costList or {}) do
+                if c.id and c.count then
+                    table.insert(paidCost, { id = c.id, count = c.count })
+                end
+            end
+        end
         -- Snapshot only AFTER a successful swap (no phantom rollback entries);
         -- stores the RAW ids (BOSS_ included) so a rollback restores the alpha
         table.insert(snapshots, {
@@ -2080,6 +2297,7 @@ local function performEvolution(p)
             -- whose pal the snapshot belongs to)
             uid = playerCtx and playerCtx.playerUId
                 and guidString(playerCtx.playerUId) or nil,
+            cost = paidCost,
         })
         saveSnapshots()
         -- Always the unprefixed id: the capture record is keyed by EPalTribeID, which has one
@@ -4885,7 +5103,11 @@ local function baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key, 
             pcall(function() param:FullRecoveryHP() end)
             -- Rollback entry, identical in shape to performEvolution's. The
             -- uid is the pal's OWNER (which is what rollbackLast matches
-            -- against), not a requester - nobody asked for this one.
+            -- against), not a requester - nobody asked for this one. The cost
+            -- column is EMPTY by construction and not by omission: baseEvolve
+            -- is only ever handed a basePickPair result, and that gate takes
+            -- free pairs only, so nothing was charged and a rollback of this
+            -- entry must hand nothing back.
             table.insert(snapshots, {
                 key = key,
                 from = isAlpha and (BOSS_PREFIX .. pair.from) or pair.from,
@@ -4893,6 +5115,7 @@ local function baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key, 
                 ivHP = talentsBefore.Talent_HP, ivMelee = talentsBefore.Talent_Melee,
                 ivShot = talentsBefore.Talent_Shot, ivDefense = talentsBefore.Talent_Defense,
                 uid = ownerUid,
+                cost = {},
             })
             saveSnapshots()
             -- Same commit point performEvolution uses, and for the same reason:
@@ -4904,7 +5127,11 @@ local function baseEvolve(mgr, handle, actor, param, pair, isAlpha, level, key, 
             -- UNREADABLE owner is skipped rather than passed as nil: on the
             -- manual path a nil uid still means "the player who asked", but here
             -- nobody asked, and an unaddressed unlock could land on whichever
-            -- player the native resolves by default.
+            -- player the native resolves by default. (An all-zeros uid is the
+            -- same non-identity and the helper drops it for the same reason.)
+            -- No PlayerState travels from here either - the owner may not be in
+            -- the process at all - so this stays a uid-addressed unlock on the
+            -- new companion exactly as it is on the old one.
             if type(ownerUid) == "string" and ownerUid ~= "" then
                 unlockCatchTech(pair.to, ownerUid)
             end
@@ -5222,19 +5449,40 @@ function Evolution.rollbackLast(playerCtx)
                     -- it only burned the honest-line latch); a rollback's
                     -- work styles apply after the next reload
                     reverted = true
+                    -- Presentation, entirely optional: the revert above is
+                    -- already done and durable, so a failure here only means
+                    -- the player recalls the pal by hand to see the old form.
+                    pcall(function() resummonAfterRollback(playerCtx, p) end)
                 end
                 break
             end
         end
     end
     if reverted then
+        -- Give the price back: the evolution is undone, so keeping the stones
+        -- would charge for something that no longer happened. Only after the
+        -- restore actually succeeded, and only what THIS evolution recorded -
+        -- re-pricing it now would price it at the level the pal has since
+        -- reached. A free evolution (and every base-camp one, which is free by
+        -- construction) recorded nothing, and says so by staying on the plain
+        -- line rather than claiming a refund it never made.
+        local refunded = false
+        pcall(function()
+            if last.cost and #last.cost > 0 then
+                refunded = Costs.refund(playerCtx, last.cost)
+                Log(refunded and ("Rollback refunded: " .. Costs.describe(last.cost))
+                    or "Rollback refund PARTIALLY FAILED - please report")
+            end
+        end)
         table.remove(snapshots, snapIdx)
         saveSnapshots()
-        say(string.format("Rollback %s -> %s: restored including IVs (resummon to see the model)",
+        say(I18n.msg(refunded and "rollbackDoneRefunded" or "rollbackDone",
             palDisplayName(last.to), palDisplayName(last.from)))
     else
-        say(string.format("Rollback %s -> %s: no matching pal found (snapshot kept; bring the pal nearby and retry)",
-            palDisplayName(last.to), palDisplayName(last.from)))
+        say(I18n.msg("rollbackNoMatch", palDisplayName(last.to)))
+        -- console-only detail: the entry SURVIVES a miss, so the retry the
+        -- player needs to hear about is still available
+        Log("Rollback: snapshot kept - bring the pal nearby and retry")
     end
 end
 

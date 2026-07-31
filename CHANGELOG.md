@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.9.0] - 2026-07-30 (community build, with the author's permission)
+
+Full upstream sync: everything remaining from DooDesch's Palvolve 1.4.1 and 1.4.2 now lives in the fork. All of the ported behavior below is his work; the credit is his.
+
+### Added
+
+- Rolling back an evolution returns what it cost (upstream 1.4.2): the exact items charged are recorded with the restore point at evolution time - material costs depend on the pal's level right then - and handed back to the pal's owner on rollback, with the chat line saying so ("Rollback: Foxcicle -> Foxparks - items returned"). Restore points are now session-only: one that outlived the session would refund level-drifted costs for a pal that may have been levelled, bred or traded since, so the old file-loaded restore points are discarded at launch. And the rolled-back pal shows its restored form immediately - if it is your active summon, it is recalled and re-summoned by its party slot a moment later, instead of standing there in the evolved body until you resummon it yourself.
+- The Pal Alchemy Workbench unlock level is configurable (`techLevelCap`, default 10, settable from `config_user.lua`): the mod rewrites its own data-half building file through a write-verify-swap that can never truncate the live file, and the change applies at the next game start - the honest limit of data loaded before any script runs. The fork adds a recovery step upstream lacks: if a crash ever lands in the swap's narrow window, the set-aside backup is restored automatically on the next launch.
+- Evolution material names come from the game's own item catalog in your language (upstream 1.4.1): cost lines resolve names at message time - never during world load, when the text system is not yet up and a too-early lookup would bake fallbacks in permanently - and the cost-line and rollback texts are localized in all 17 languages. The fork's stone-naming presets keep their meaning: your own configured names always win, the classic preset speaks upstream's names, and no label ever grows a doubled element suffix.
+- The catch-tech unlock understands dedicated servers (upstream 1.4.1): the unlock call now names the player's own PlayerState so the server can resolve the true identity even when the replicated id is stale or empty - the failure mode that left saddles locked for connected players. A player whose unlock genuinely fails is told once, privately, in chat; species that share a Paldeck slot with their base form are correctly not treated as failures; and an unlock with no resolvable owner is skipped outright rather than landed on whoever the server would guess. Works with both the bundled native companion and upstream's updated one.
+
+### Fixed
+
+- The Evolve entry in the radial wheel survives UE4SS tearing down its own timer machinery mid-session (upstream 1.4.2): a heartbeat watches the registration loop, and if the loop has died the existing widget callback registers the wheel entry inline on the next menu open - the wheel no longer stays empty until a game restart.
+- A non-integral material count in a hand-edited config (say 2.5 Wood) no longer crashes the cost line or the abort message - counts are floored wherever they are printed, and the failure path releases the evolution properly.
+
 ## [1.8.9] - 2026-07-30 (community build, with the author's permission)
 
 Partial upstream sync: the three small fixes from DooDesch's Palvolve 1.4.1/1.4.2 that apply immediately (his work, his credit). The larger 1.4.2 features (rollback refunds and instant re-summon, the configurable workbench level, localized material names, the multiplayer unlock fix with its updated native component) are staged for a full sync build.
