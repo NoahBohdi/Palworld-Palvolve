@@ -42,7 +42,11 @@ const KNOWN_GEAR = new Set(("boar kitsunebi kitsunebi_ice garm alpaca weaseldrag
 
 // --- parse the map ---
 const mapSrc = fs.readFileSync(mapPath, "utf8");
-const edgeRe = /\{\s*from\s*=\s*"([^"]+)"\s*,\s*to\s*=\s*"([^"]+)"\s*,\s*category\s*=\s*"([^"]+)"\s*,\s*minLevel\s*=\s*(\d+)[^}]*?enabled\s*=\s*(true|false)/g;
+// the skip between minLevel and enabled tolerates ONE nesting level of braces
+// (conditions = {...}, anyOf = {...}) but still cannot cross the pair's own
+// closing brace - a table-valued field before `enabled` no longer silently
+// drops the edge
+const edgeRe = /\{\s*from\s*=\s*"([^"]+)"\s*,\s*to\s*=\s*"([^"]+)"\s*,\s*category\s*=\s*"([^"]+)"\s*,\s*minLevel\s*=\s*(\d+)(?:[^{}]|\{[^{}]*\})*?enabled\s*=\s*(true|false)/g;
 const edges = [];
 let m;
 while ((m = edgeRe.exec(mapSrc)) !== null) {

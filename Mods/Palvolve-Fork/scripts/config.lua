@@ -12,7 +12,9 @@
 -- Optional per-pair field `conditions = { "night", "knowsMove:Dragon", ... }`:
 -- every listed condition must hold at evolve time (AND). An either/or split is
 -- two pairs with the same from/to and different conditions - the gates try all
--- same-target candidates. Vocabulary and colon syntax ("knowsMove:<Element>",
+-- same-target candidates - or the in-pair form `anyOf = { ... }`: same
+-- vocabulary, at least one listed id must hold (see conditions.lua).
+-- Vocabulary and colon syntax ("knowsMove:<Element>",
 -- "inParty:<CharacterID>") live in conditions.lua; unknown ids are dropped at
 -- load with a log line.
 --
@@ -84,7 +86,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.4",
+    modVersion = "1.9.5",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -1940,6 +1942,19 @@ if user then
                 p.stone = p.stone or (p.category == "adaptation" and "adaptation" or "evolution")
                 if p.enabled == nil then p.enabled = true end
                 if p.free ~= nil then p.free = p.free == true end
+                -- a scalar in either list-shaped field would sanitize to
+                -- empty/empty and vanish with zero console evidence - the one
+                -- malformation the drop log below cannot see
+                if p.conditions ~= nil and type(p.conditions) ~= "table" then
+                    print(string.format("[Palvolve] %s -> %s: conditions must be an array - ignored\n",
+                        p.from, p.to))
+                    p.conditions = nil
+                end
+                if p.anyOf ~= nil and type(p.anyOf) ~= "table" then
+                    print(string.format("[Palvolve] %s -> %s: anyOf must be an array - ignored\n",
+                        p.from, p.to))
+                    p.anyOf = nil
+                end
                 if p.conditions ~= nil then
                     -- unknown ids are dropped (fail open: a config written for
                     -- a newer vocabulary must not brick this pair entirely);
@@ -1948,6 +1963,16 @@ if user then
                     p.conditions = (#clean > 0) and clean or nil
                     if #dropped > 0 then
                         print(string.format("[Palvolve] %s -> %s: dropped unknown conditions: %s\n",
+                            p.from, p.to, table.concat(dropped, ", ")))
+                    end
+                end
+                if p.anyOf ~= nil then
+                    -- same fail-open drop as the AND list above; an emptied
+                    -- group must go back to nil so the pair reads unconditioned
+                    local clean, dropped = Conditions.sanitize(p.anyOf)
+                    p.anyOf = (#clean > 0) and clean or nil
+                    if #dropped > 0 then
+                        print(string.format("[Palvolve] %s -> %s: dropped unknown anyOf conditions: %s\n",
                             p.from, p.to, table.concat(dropped, ", ")))
                     end
                 end

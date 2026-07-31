@@ -149,6 +149,19 @@ local function buildMap(includeAdaptations)
                 -- parent's gender) and reported once at init.
                 local pg, pConflict = nil, false
                 local conds = pair.conditions
+                -- A single-member anyOf group is an AND term in disguise - its
+                -- gender demand is as hard as one in `conditions`, so it joins
+                -- the scan (via a copy: the pair's own lists are shared by
+                -- reference). Multi-member groups stay invisible here BY
+                -- DESIGN: satisfiable through another member, they demand no
+                -- gender, and rewriting wild spawns for one would be wrong.
+                local group = pair.anyOf
+                if type(group) == "table" and #group == 1 then
+                    local merged = {}
+                    for _, c in ipairs(conds or {}) do table.insert(merged, c) end
+                    table.insert(merged, group[1])
+                    conds = merged
+                end
                 if conds then
                     local wantsMale, wantsFemale = false, false
                     for _, c in ipairs(conds) do

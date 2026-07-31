@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.9.5] - 2026-07-31 (community build, with the author's permission)
+
+### Added
+
+- **Either/or conditions.** A pair in the evolution map can now carry `anyOf = { ... }` next to `conditions = { ... }`: everything in `conditions` must still hold, and at least one entry of `anyOf` must too. Same vocabulary, same `!` negation, and the same fail-closed rule - a condition the game cannot answer satisfies nothing, so a group whose members all fail to evaluate stays unmet. The menus, the Paldex panel and refusal reasons render the group as a single term - "Knows a Ground move + (Muddy or In the desert)" - in all 17 languages. Unknown ids inside a group are dropped at load with a log line naming the pair, a non-array value for either field now warns instead of vanishing silently, and base camps treat an either/or pair as conditioned - workers never take it on their own. One authoring rule: a hard gender demand belongs in `conditions`; inside a group it is an alternative, not a requirement (a single-member group, being no alternative at all, counts as the hard demand it is - including for wild-spawn gender fixing).
+
 ## [1.9.4] - 2026-07-31 (community build, with the author's permission)
 
 ### Added

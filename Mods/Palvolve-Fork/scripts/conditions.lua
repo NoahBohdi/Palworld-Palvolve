@@ -1,8 +1,12 @@
 -- Palvolve conditions: optional per-pair environment/state requirements.
 -- A pair's `conditions` field is an array of condition id strings. ALL ids of
--- a pair must hold at evolve time (AND). An either/or split is expressed as
--- two pairs with the same from/to and different conditions (the gates try
--- every same-target candidate). Parameterized ids use a colon:
+-- a pair must hold at evolve time (AND). Its optional `anyOf` field is a
+-- second array in the SAME id grammar, sanitized the same way, of which AT
+-- LEAST ONE id must hold; it stacks ON TOP of `conditions`, never replaces
+-- it. An either/or split is also expressible as two pairs with the same
+-- from/to and different conditions (the gates try every same-target
+-- candidate) - `anyOf` is the in-pair form of that. Parameterized ids use a
+-- colon:
 --   "knowsMove:Dragon"  (EPalElementType name)
 --   "inParty:Penguin"   (DT_PalMonsterParameter row name)
 -- A leading "!" negates any id: "!night" (must not be night), "!trustRank:4"
@@ -15,7 +19,8 @@
 -- greyed option with a reason is visible and debuggable. Negation only
 -- inverts a CLEANLY returned boolean - an eval error or unknown id stays
 -- unmet regardless of polarity, so "!" can never turn a failure into a met
--- condition.
+-- condition. An `anyOf` group needs one member that cleanly evaluates true,
+-- so a group whose members all fail is unmet like a single failing id.
 --
 -- This module must not require config.lua (config.lua requires this module
 -- for its sanitizer); devMode is read lazily via package.loaded.
@@ -744,30 +749,65 @@ local function evalOne(id, ctx)
     return met
 end
 
--- Evaluates all conditions of a pair against ctx = { actor, param, playerCtx,
--- holder }. Returns true, or false plus a reason listing EVERY unmet condition
--- ("Night + In water").
-function Conditions.evaluate(pair, ctx)
-    local list = pair and pair.conditions
-    if type(list) ~= "table" or #list == 0 then return true end
-    local unmet = {}
+-- "(Muddy or In the desert)" for an anyOf group. The palpedia line wrap
+-- splits a requirement string on ", " before anything else, so a group must
+-- read as ONE term: neither orJoiner (17 languages) nor any label may
+-- contain ", ".
+local function groupLabel(list)
+    local labels = {}
     for _, id in ipairs(list) do
-        if not evalOne(id, ctx) then
-            table.insert(unmet, Conditions.label(id))
+        table.insert(labels, Conditions.label(id))
+    end
+    return "(" .. table.concat(labels, I18n.msg("orJoiner")) .. ")"
+end
+
+-- Evaluates all conditions of a pair against ctx = { actor, param, playerCtx,
+-- holder }: every id of `conditions`, plus one member of the `anyOf` group
+-- when that list is non-empty. Returns true, or false plus a reason listing
+-- EVERY unmet condition, the group counting as one ("Night + (Muddy or Wet)").
+function Conditions.evaluate(pair, ctx)
+    local andList = pair and pair.conditions
+    local anyList = pair and pair.anyOf
+    local hasAnd = type(andList) == "table" and #andList > 0
+    local hasAny = type(anyList) == "table" and #anyList > 0
+    if not (hasAnd or hasAny) then return true end
+    local unmet = {}
+    if hasAnd then
+        for _, id in ipairs(andList) do
+            if not evalOne(id, ctx) then
+                table.insert(unmet, Conditions.label(id))
+            end
         end
+    end
+    if hasAny then
+        local met = false
+        for _, id in ipairs(anyList) do
+            if evalOne(id, ctx) then
+                met = true
+                break
+            end
+        end
+        if not met then table.insert(unmet, groupLabel(anyList)) end
     end
     if #unmet == 0 then return true end
     return false, table.concat(unmet, I18n.msg("andJoiner"))
 end
 
--- "Night + In water" for a pair, nil when unconditional (UI/hint helper)
+-- "Night + (Muddy or Wet)" for a pair, nil when unconditional (UI/hint
+-- helper - callers branch on the string, so an empty list yields no "()")
 function Conditions.describe(pair)
-    local list = pair and pair.conditions
-    if type(list) ~= "table" or #list == 0 then return nil end
+    local andList = pair and pair.conditions
+    local anyList = pair and pair.anyOf
     local labels = {}
-    for _, id in ipairs(list) do
-        table.insert(labels, Conditions.label(id))
+    if type(andList) == "table" then
+        for _, id in ipairs(andList) do
+            table.insert(labels, Conditions.label(id))
+        end
     end
+    if type(anyList) == "table" and #anyList > 0 then
+        table.insert(labels, groupLabel(anyList))
+    end
+    if #labels == 0 then return nil end
     return table.concat(labels, I18n.msg("andJoiner"))
 end
 

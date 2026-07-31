@@ -5018,15 +5018,17 @@ local function pairIsFree(pair, level, worldCtx)
 end
 
 -- First pair in map order that a camp worker may take on its own: free, and
--- WITHOUT conditions. Conditions are never evaluated here - their presence
--- alone disqualifies the pair, so a night-only or in-water evolution keeps
--- waiting for the player to trigger it deliberately.
+-- WITHOUT conditions of either kind (`conditions` or an `anyOf` group).
+-- Conditions are never evaluated here - their presence alone disqualifies the
+-- pair, so a night-only or in-water evolution keeps waiting for the player to
+-- trigger it deliberately.
 local function basePickPair(pairList, isAlpha, level, worldCtx)
     for _, cand in ipairs(pairList) do
         local conds = cand.conditions
         if isAlpha and not swapTargetId(cand, true) then
             -- no alpha form for this target: next candidate
-        elseif type(conds) == "table" and #conds > 0 then
+        elseif (type(conds) == "table" and #conds > 0)
+            or (type(cand.anyOf) == "table" and #cand.anyOf > 0) then
             -- conditioned pairs deserve their moment - never automatic here
         elseif level < cand.minLevel then
             -- not there yet
