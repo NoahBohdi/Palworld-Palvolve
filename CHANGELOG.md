@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.9.8] - 2026-08-01 (community build, with the author's permission)
+
+### Added
+
+- **Primed Pals answer to the weather now.** Two new config keys, `primedPals.conditions` and `primedPals.anyOf`, gate ALL wild primed evolutions on world and pal state - same vocabulary as the evolution map's conditions (day/night, weather, regions, the wild pal's own gender, moves, status, HP; `!` negation included). Everything in `conditions` plus at least one of `anyOf` must hold, on top of the usual low-HP, level and chance gates - so `conditions = { "night" }, anyOf = { "thunderstorm", "raining" }` means the wild only stirs on stormy nights. A blocked pal stays eligible - deny it at noon and it may rise at dusk. Empty lists (the default) change nothing. Region questions are answered from the nearby player's position exactly like the map's wild conditions; the three player-body ids (`inWater`, `isRiding`, `isGliding`) don't describe a wild pal meaningfully and should stay out of this gate. When the gate is set, the log says so at arming, and developer logging counts what it blocks.
+
+### Changed
+
+- **`inParty` no longer counts the aspirant itself - and takes a count.** The condition always walked every party slot including the evolving pal's own, so a same-species requirement (`inParty:Alpaca` on Melpaca, the Swee retinue, the Depresso entourage) was satisfied by the pal matching *itself*. It now excludes the evolving individual - by identity, not species - so "in party with an Alpaca" finally means *another* Alpaca. And the new counted form `inParty:<Pal>:<n>` (n up to 4) demands a proper posse: `inParty:NegativeKoala:2` wants two fellow Depressos beyond the aspirant. Menus and refusal reasons render it honestly ("2+ Depresso in party"), and an unreadable party identity satisfies nothing in either polarity, per the house rule. If a map somewhere genuinely relied on a pal being its own entourage, that pair now needs a real companion - which is almost certainly what it meant all along.
+
 ## [1.9.7] - 2026-07-31 (community build, with the author's permission)
 
 ### Changed

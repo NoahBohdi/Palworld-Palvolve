@@ -104,6 +104,10 @@ return {
             ["andJoiner"] = " + ",
             ["knowsMoveLabel"] = "Knows a %s move",
             ["inPartyLabel"] = "%s in party",
+            -- counted party form, count FIRST then the pal name; en-only -
+            -- other languages fall back per-key to EN via I18n.msg. Fork-added
+            -- keys like this must survive any upstream catalog regen.
+            ["inPartyCountLabel"] = "%d+ %s in party",
             ["playerLevelLabel"] = "Player level %d+",
             ["trustRankLabel"] = "Trust rank %d+",
             ["ivTotalLabel"] = "IV total %d+",

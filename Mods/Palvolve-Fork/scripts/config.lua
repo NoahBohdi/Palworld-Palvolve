@@ -86,7 +86,7 @@ local Config = {
 
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.7",
+    modVersion = "1.9.8",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -196,6 +196,28 @@ local Config = {
         -- the condition, the HIGHEST matching entry replaces `chance`,
         -- e.g. { inDesert = 25, inCave = 25, night = 15 }
         environmentChance = {},
+        -- GLOBAL situational gate, same vocabulary as the per-pair conditions
+        -- in `map` ("!" negation included): ALL of `conditions`, plus at least
+        -- one member of `anyOf` when that list is non-empty, must hold before
+        -- a wild pal can become primed-eligible at all. It sits ON TOP of
+        -- hpThreshold, the level gates and the chance roll, and the pair's own
+        -- conditions still apply afterwards - this only decides whether the
+        -- pal is a candidate. Evaluated against the WILD pal itself (its
+        -- moves, gender, status effects, HP); region questions are answered
+        -- through the nearby player's position (that player stands in for the
+        -- pal, which is within range of them by definition) and day/night and
+        -- weather are read from the world. A failing gate is not remembered:
+        -- the same pal is reconsidered on the next sweep, so a gate that
+        -- describes the world (night, a storm) simply opens when it does.
+        -- Player-BODY ids do not describe the wild pal and must not be used
+        -- here: isRiding fails closed on every wild pal, isGliding answers for
+        -- the nearby player instead of the pal, and inWater answers only from
+        -- the pal's own swim state (the player fallback is refused). Empty
+        -- lists - the default - change nothing.
+        -- e.g. conditions = { "night", "!raining" }, anyOf = { "inDesert",
+        -- "inVolcano" }
+        conditions = {},
+        anyOf = {},
     },
 
     -- Layered grand finale at the reveal (finale_recipes.lua + finale.lua)
@@ -2108,6 +2130,24 @@ if user then
         end
         if type(user.primedPals.environmentChance) == "table" then
             Config.primedPals.environmentChance = user.primedPals.environmentChance
+        end
+        -- the global situational gate, sanitized exactly like the map pairs:
+        -- deduped, unknown ids dropped fail-open with a named log line, and a
+        -- scalar called out because it would otherwise sanitize to empty and
+        -- vanish with no console evidence. An emptied list stays {} - the
+        -- no-op default - and never nil: both lists are read unguarded.
+        for _, k in ipairs({ "conditions", "anyOf" }) do
+            local raw = user.primedPals[k]
+            if raw ~= nil and type(raw) ~= "table" then
+                print(string.format("[Palvolve] primedPals.%s must be an array - ignored\n", k))
+            elseif type(raw) == "table" then
+                local clean, dropped = Conditions.sanitize(raw)
+                Config.primedPals[k] = clean
+                if #dropped > 0 then
+                    print(string.format("[Palvolve] primedPals.%s: dropped unknown conditions: %s\n",
+                        k, table.concat(dropped, ", ")))
+                end
+            end
         end
     end
     if type(user.wildLevelLimit) == "table" then

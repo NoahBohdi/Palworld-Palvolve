@@ -3925,12 +3925,19 @@ local function recordTick(name, seconds)
     if seconds > s.max then s.max = seconds end
 end
 
--- mirrors wildfilter.lua's 60s window: silent when nothing ran
+-- mirrors wildfilter.lua's 60s window: silent when nothing ran. `gate` exists
+-- only while the primed situational gate is active (armed at primedGate), so
+-- the suffix is absent for every other window and every other loop.
 local function reportTicks(name)
     local s = tickStats[name]
     if not (s and s.n > 0) then return end
-    Log(string.format("[%s] 60s: %g ticks, avg %.2f ms, max %.2f ms",
-        name, s.n, (s.sum / s.n) * 1000, s.max * 1000))
+    local extra = ""
+    if s.gate then
+        extra = string.format(", gate-blocked %g", s.gate)
+        s.gate = 0
+    end
+    Log(string.format("[%s] 60s: %g ticks, avg %.2f ms, max %.2f ms%s",
+        name, s.n, (s.sum / s.n) * 1000, s.max * 1000, extra))
     s.n, s.sum, s.max = 0, 0, 0
 end
 
@@ -4362,6 +4369,28 @@ local function primedEffectiveChance(cfg, condCtx)
     return best or base
 end
 
+-- The GLOBAL situational gate (Config.primedPals.conditions/.anyOf) as a
+-- synthetic pair table Conditions.evaluate/describe can read. Built on first
+-- use and then frozen: both keys are file-only (no menu row writes them), so
+-- config is static from load. `empty` is the default and collapses the whole
+-- gate to one field test per candidate. The devMode block counter is armed
+-- here so every 60s window of an ACTIVE gate carries the suffix - the report
+-- loop reads devMode at this same arming moment.
+local primedGate = (function()
+    local cache = nil
+    return function()
+        if not cache then
+            local cfg = Config.primedPals or {}
+            local andList = type(cfg.conditions) == "table" and cfg.conditions or {}
+            local anyList = type(cfg.anyOf) == "table" and cfg.anyOf or {}
+            cache = { conditions = andList, anyOf = anyList,
+                empty = (#andList == 0 and #anyList == 0) }
+            if Config.devMode and not cache.empty then tickStats.primed.gate = 0 end
+        end
+        return cache
+    end
+end)()
+
 -- first pair passing the wild gates; conditions evaluate against the WILD
 -- pal (fail closed: player-dependent conditions simply never match here)
 local function primedPickPair(id, isAlpha, level, condCtx, grace)
@@ -4763,6 +4792,9 @@ local function primedTick()
     local threshold = tonumber(cfg.hpThreshold) or 0.35
     local grace = tonumber(cfg.levelGrace) or 0
     local budget = math.max(1, tonumber(cfg.maxPerScan) or 12)
+    -- resolved once per tick, not per candidate: the default (both lists
+    -- empty) then costs the sweep one field test and nothing else
+    local gate = primedGate()
 
     local function consider(actor)
         if not (actor and actor:IsValid()) then return false end
@@ -4811,6 +4843,15 @@ local function primedTick()
         if primedHash(key) >= primedEffectiveChance(cfg, condCtx) then return false end
         local level = 0
         pcall(function() level = param:GetLevel() end)
+        -- global situational gate, on the SAME ctx the pair conditions get.
+        -- A block is not latched into primedTriggered: the pal only failed
+        -- the world as it is right now and must be reconsidered once night
+        -- falls or the weather turns.
+        if not gate.empty and not Conditions.evaluate(gate, condCtx) then
+            local s = tickStats.primed
+            if s.gate then s.gate = s.gate + 1 end
+            return false
+        end
         local pair = primedPickPair(id, isAlpha, level, condCtx, grace)
         if not pair then return false end
         local mgr = findManager(actor)
@@ -5888,6 +5929,12 @@ function Evolution.init()
         end
         Log(string.format("Primed Pals armed (every %gs, %g%% base chance)",
             primedMs / 1000, tonumber(primedCfg.chance) or 10))
+        -- first use of the gate: builds it, so the scanner's own lazy check
+        -- is already satisfied by the time the first tick runs
+        local gate = primedGate()
+        if not gate.empty then
+            Log("[primed] situational gate: " .. (Conditions.describe(gate) or "?"))
+        end
     end
 
     -- base-pal auto-evolve: an AUTHORITY feature like the wild scanner (camps

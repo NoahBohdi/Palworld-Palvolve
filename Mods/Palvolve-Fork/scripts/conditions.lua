@@ -9,6 +9,10 @@
 -- colon:
 --   "knowsMove:Dragon"  (EPalElementType name)
 --   "inParty:Penguin"   (DT_PalMonsterParameter row name)
+--   "inParty:Penguin:2" (same, but at least 2 of them; the count is 1..4)
+-- An "inParty" id never counts the EVOLVING pal itself - slots are matched
+-- by individual identity, not species, so a same-species requirement reads
+-- as "another of my kind" rather than being satisfied by the aspirant.
 -- A leading "!" negates any id: "!night" (must not be night), "!trustRank:4"
 -- (trust rank below 4). At most one "!"; "!!x" is unknown and dropped.
 --
@@ -555,11 +559,51 @@ PARAM_EVAL.ivMelee = ivStatEval("Talent_Melee")
 PARAM_EVAL.ivShot = ivStatEval("Talent_Shot")
 PARAM_EVAL.ivDefense = ivStatEval("Talent_Defense")
 
--- "inParty:<CharacterID>": species in any otomo slot, spawned or in the ball;
--- an Alpha (BOSS_ prefixed) individual counts as its base species
-PARAM_EVAL.inParty = function(ctx, characterId)
+-- "inParty" value grammar: "<CharacterID>" or "<CharacterID>:<n>" with n an
+-- integer 1..4 (the party holds five slots and the aspirant occupies one).
+-- Returns id, count or nil for anything else. ONE parse serves both the
+-- sanitizer and the evaluator so the accepted grammar cannot drift.
+local function parseInPartyValue(value)
+    if type(value) ~= "string" then return nil end
+    local id, countText = value:match("^([%w_]+):(.+)$")
+    if not id then
+        if value:match("^[%w_]+$") then return value, 1 end
+        return nil
+    end
+    local n = tonumber(countText)
+    if not (n and n == math.floor(n) and n >= 1 and n <= 4) then return nil end
+    return id, math.floor(n)
+end
+
+-- "inParty:<CharacterID>[:<n>]": at least n (default 1) OTHER otomo slots
+-- holding that species, spawned or in the ball; an Alpha (BOSS_ prefixed)
+-- individual counts as its base species.
+-- The evolving pal never counts as its own party member: the three
+-- same-species pairs (Alpaca>KingAlpaca, MopBaby>MopKing,
+-- NegativeKoala>BadCatgirl) would otherwise be vacuously satisfied by the
+-- aspirant matching itself, while every author intended "another of my
+-- kind". Exclusion is by INDIVIDUAL identity, never species: each
+-- individual owns a distinct UPalIndividualCharacterParameter and
+-- TryGetIndividualParameter hands back the same object for the same
+-- individual, so its GetFullName() path is an exact per-individual key.
+-- No readable self identity RAISES - evalOne's pcall counts it unmet
+-- whichever polarity, per the header law ("!" can never turn a failure
+-- into a met condition). The wild evaluators never pay for this: their
+-- ctx is only built after the param validates, and a wild pal sits in no
+-- player's party anyway (invalid holder = clean "no party members" false,
+-- which "!" MAY legitimately invert).
+PARAM_EVAL.inParty = function(ctx, value)
+    local characterId, need = parseInPartyValue(value)
+    if not characterId then return false end
     if not (ctx.holder and ctx.holder:IsValid()) then return false end
-    local found = false
+    local selfName = nil
+    pcall(function()
+        if ctx.param and ctx.param:IsValid() then selfName = ctx.param:GetFullName() end
+    end)
+    if type(selfName) ~= "string" or selfName == "" then
+        error("inParty: self identity unreadable")
+    end
+    local count, unproven = 0, false
     pcall(function()
         local n = ctx.holder:GetMaxOtomoNum()
         for i = 0, n - 1 do
@@ -569,14 +613,28 @@ PARAM_EVAL.inParty = function(ctx, characterId)
                 if p and p:IsValid() then
                     local id = p:GetCharacterID():ToString()
                     if id == characterId or id == ("BOSS_" .. characterId) then
-                        found = true
-                        return
+                        -- species hit (rare): only now pay for the identity
+                        -- read. A slot whose name is unreadable can be
+                        -- PROVEN neither self nor other - if the readable
+                        -- ones cannot settle the count on their own, the
+                        -- whole walk is unreliable and must raise, never
+                        -- hand a too-low count to a negated form.
+                        local slotName = nil
+                        pcall(function() slotName = p:GetFullName() end)
+                        if type(slotName) ~= "string" or slotName == "" then
+                            unproven = true
+                        elseif slotName ~= selfName then
+                            count = count + 1
+                            if count >= need then return end
+                        end
                     end
                 end
             end
         end
     end)
-    return found
+    if count >= need then return true end
+    if unproven then error("inParty: matched slot identity unreadable") end
+    return false
 end
 
 -- ------------------------------------------------------------------ vocabulary
@@ -660,7 +718,16 @@ local function positiveLabel(id)
     if Conditions.LABELS[id] then return Conditions.LABELS[id] end
     local prefix, value = splitParamId(id)
     if prefix == "knowsMove" then return I18n.msg("knowsMoveLabel", I18n.element(value)) end
-    if prefix == "inParty" then return I18n.msg("inPartyLabel", palLabel(value)) end
+    if prefix == "inParty" then
+        -- counted form gets its own template ("2+ Depresso in party"); an
+        -- unparseable value still reads as the plain form - label() stays
+        -- total as defense in depth (no live caller feeds it rejected ids)
+        local palId, count = parseInPartyValue(value)
+        if count and count > 1 then
+            return I18n.msg("inPartyCountLabel", count, palLabel(palId))
+        end
+        return I18n.msg("inPartyLabel", palLabel(palId or value))
+    end
     if prefix and NUMERIC_PARAM_BOUNDS[prefix] then
         return I18n.msg(prefix .. "Label", tonumber(value) or 0)
     end
@@ -687,7 +754,7 @@ local function isKnownBase(id)
     if BOOL_EVAL[id] then return true end
     local prefix, value = splitParamId(id)
     if prefix == "knowsMove" then return ELEMENTS[value] ~= nil end
-    if prefix == "inParty" then return value:match("^[%w_]+$") ~= nil end
+    if prefix == "inParty" then return parseInPartyValue(value) ~= nil end
     local bounds = prefix and NUMERIC_PARAM_BOUNDS[prefix]
     if bounds then
         local n = tonumber(value)
