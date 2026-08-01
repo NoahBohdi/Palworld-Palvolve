@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.9.9] - 2026-08-01 (community build, with the author's permission)
+
+### Fixed
+
+- **Breadcrumbs for a crash-to-desktop on opening the radial menu.** A player's game died the instant the wheel was opened, and the log ends mid-sequence: the mod's own census line is written, the "Evolve entry injected" line never arrives. That window is four native game calls (grow the wheel, ask whether an evolution is available, build the label, register eight widgets), and a fault inside any of them takes the process down without a Lua error or a log flush - so the log can never say which one. Each of those calls is now bracketed to a small file beside the mod's state file (`radial_stage.txt`): the last "entering" line with no matching "survived" line names the culprit outright, and every closer carries the call's actual verdict rather than a blind success. This build changes no behavior; it exists to convict on the next occurrence. The same technique retired the technology census in 1.7.7 after one session.
+
 ## [1.9.8] - 2026-08-01 (community build, with the author's permission)
 
 ### Added

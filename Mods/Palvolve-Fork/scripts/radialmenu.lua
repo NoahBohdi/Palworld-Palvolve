@@ -213,11 +213,59 @@ local function labelCanvasOf(wheel)
     return canvas
 end
 
+-- Flush-safe forensic crumbs for the wheel-injection window. A native fault
+-- inside a UFunction is pcall-TRANSPARENT: it kills the process with no Lua
+-- error and no log flush, so the only way to name the call is to bracket it
+-- on disk. The culprit reads as the last "entering" line with no matching
+-- survival line. Append-only - truncating would destroy an earlier run's
+-- evidence. Lives at the mod root beside palvolve_state.lua.
+local CRUMB_FILE = (function()
+    local path = nil
+    pcall(function()
+        local src = debug.getinfo(1, "S").source
+        if src:sub(1, 1) == "@" then
+            local dir = src:sub(2):match("^(.*)[/\\]")
+            local root = dir and dir:match("^(.*)[/\\]") or nil
+            if root then path = root .. "\\radial_stage.txt" end
+        end
+    end)
+    return path
+end)()
+
+local crumbHeaderDone = false
+local function crumb(msg)
+    if not CRUMB_FILE then return end
+    local header = nil
+    if not crumbHeaderDone then
+        crumbHeaderDone = true
+        local stamp = "?"
+        pcall(function() stamp = tostring(os.date("%Y-%m-%d %H:%M:%S")) end)
+        header = "=== radial session " .. stamp .. " ===\n"
+    end
+    pcall(function()
+        local f = io.open(CRUMB_FILE, "a")
+        if not f then return end
+        if header then f:write(header) end
+        f:write(msg .. "\n")
+        f:flush()
+        f:close()
+    end)
+end
+
 local function saw(wheel, idx, widget)
-    -- trailing table receives the Canvas OUT param
-    return pcall(function()
+    -- trailing table receives the Canvas OUT param. The label widgets were
+    -- captured BEFORE RecalcMenuNum cleared the canvas, so a stale handle
+    -- reaching the native registrar is the standing suspect - hence the
+    -- per-index bracket.
+    crumb(string.format("entering saw idx=%d", idx))
+    local ok, err = pcall(function()
         wheel["Set Additional Widget"](wheel, idx, widget, {})
     end)
+    -- the closer carries the VERDICT: a blind "ok" would graduate a shape
+    -- that actually raised
+    crumb(string.format("survived saw idx=%d ok=%s%s", idx, tostring(ok),
+        ok and "" or (" err=" .. tostring(err))))
+    return ok
 end
 
 -- vanilla's grey for unavailable entries (used on Feed/Pet without an
@@ -299,7 +347,9 @@ local function injectMainEntry(menu)
 
     -- grow the wheel: runs the vanilla redraw AND clears all label
     -- widgets from the canvas - everything is re-added below
+    crumb(string.format("entering RecalcMenuNum(%d)", newCount))
     local okGrow, errGrow = pcall(function() wheel:RecalcMenuNum(newCount) end)
+    crumb(string.format("survived RecalcMenuNum ok=%s", tostring(okGrow)))
     if not (okGrow and wheel.menuNum == newCount) then
         if Config.devMode then
             Log(string.format("[radial] grow to %d failed (ok=%s menuNum=%d%s)",
@@ -312,7 +362,9 @@ local function injectMainEntry(menu)
     -- grey out like Feed/Pet while no own pal with options is summoned
     local offered = true
     if api and api.canOffer then
+        crumb("entering canOffer")
         local okAvail, avail = pcall(api.canOffer)
+        crumb(string.format("survived canOffer ok=%s", tostring(okAvail)))
         offered = okAvail and avail == true
     end
     if offered and ourWidgetGreyed and ourWidget then
@@ -324,7 +376,9 @@ local function injectMainEntry(menu)
         ourWidgetGreyed = false
     end
     if not (ourWidget and ourWidget:IsValid()) then
+        crumb("entering makeLabelWidget")
         ourWidget = makeLabelWidget(menu, labelText())
+        crumb("survived makeLabelWidget")
         ourWidgetGreyed = false
     end
     if not ourWidget then

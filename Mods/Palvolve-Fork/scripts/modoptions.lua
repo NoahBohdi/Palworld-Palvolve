@@ -44,7 +44,7 @@ local ModOptions = {}
 local MOD_NAME = "Palvolve"
 local SCHEMA_ID = "Palvolve-Fork"     -- stable forever: it names the framework's
                                       -- settings file (<id>.ini)
-local SCHEMA_VERSION = 198            -- integer, tracks Config.modVersion 1.9.8.
+local SCHEMA_VERSION = 199            -- integer, tracks Config.modVersion 1.9.9.
                                       -- PURELY INFORMATIONAL: the framework
                                       -- writes it into a comment line at the top
                                       -- of <id>.ini and never reads or compares
