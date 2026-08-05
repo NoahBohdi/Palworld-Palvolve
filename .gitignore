@@ -1,0 +1,7 @@
+# Runtime files written by the live install - never sources, never shipped.
+# The live copies survive reinstalls because robocopy runs /E (never /MIR)
+# and these are untracked; ignoring them keeps a stray placeholder from ever
+# being committed and then clobbering live state through a sync.
+Mods/Palvolve-Fork/palvolve_state.lua
+Mods/Palvolve-Fork/worksuit_stage.txt
+Mods/Palvolve-Fork/radial_stage.txt

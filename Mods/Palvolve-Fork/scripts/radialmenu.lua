@@ -252,20 +252,36 @@ local function crumb(msg)
     end)
 end
 
-local function saw(wheel, idx, widget)
+local function saw(wheel, idx, widget, mode)
     -- trailing table receives the Canvas OUT param. The label widgets were
     -- captured BEFORE RecalcMenuNum cleared the canvas, so a stale handle
     -- reaching the native registrar is the standing suspect - hence the
-    -- per-index bracket.
-    crumb(string.format("entering saw idx=%d", idx))
+    -- per-index bracket. mode tags main-wheel vs submenu registration: the
+    -- two windows share this helper and an untagged idx would mis-attribute
+    -- a submenu fault to a vanilla main-wheel label.
+    crumb(string.format("entering saw %s idx=%d", mode, idx))
     local ok, err = pcall(function()
         wheel["Set Additional Widget"](wheel, idx, widget, {})
     end)
     -- the closer carries the VERDICT: a blind "ok" would graduate a shape
     -- that actually raised
-    crumb(string.format("survived saw idx=%d ok=%s%s", idx, tostring(ok),
+    crumb(string.format("survived saw %s idx=%d ok=%s%s", mode, idx, tostring(ok),
         ok and "" or (" err=" .. tostring(err))))
     return ok
+end
+
+-- pcall'd liveness read, crumbed on BOTH outcomes: the captured labels are
+-- the standing suspects, so even their IsValid dereference must never run
+-- bare between brackets - and a stale skip must leave a positive record,
+-- not an unexplained index gap.
+local function labelAlive(lbl, mode, idx)
+    local alive = false
+    local okV = pcall(function() alive = lbl:IsValid() end)
+    if not (okV and alive) then
+        crumb(string.format("skipped %s idx=%d stale label okV=%s", mode, idx, tostring(okV)))
+        return false
+    end
+    return true
 end
 
 -- vanilla's grey for unavailable entries (used on Feed/Pet without an
@@ -347,13 +363,21 @@ local function injectMainEntry(menu)
 
     -- grow the wheel: runs the vanilla redraw AND clears all label
     -- widgets from the canvas - everything is re-added below
+    -- the menuNum read-back is a reflection read on the same wheel object
+    -- and belongs INSIDE the bracket: a wheel gone bad faults on the read
+    -- one line after the grow, and a bare read would end the ladder at a
+    -- clean-looking closer
     crumb(string.format("entering RecalcMenuNum(%d)", newCount))
-    local okGrow, errGrow = pcall(function() wheel:RecalcMenuNum(newCount) end)
-    crumb(string.format("survived RecalcMenuNum ok=%s", tostring(okGrow)))
-    if not (okGrow and wheel.menuNum == newCount) then
+    local grownNum = -1
+    local okGrow, errGrow = pcall(function()
+        wheel:RecalcMenuNum(newCount)
+        grownNum = wheel.menuNum
+    end)
+    crumb(string.format("survived RecalcMenuNum ok=%s menuNum=%d", tostring(okGrow), grownNum))
+    if not (okGrow and grownNum == newCount) then
         if Config.devMode then
             Log(string.format("[radial] grow to %d failed (ok=%s menuNum=%d%s)",
-                newCount, tostring(okGrow), wheel.menuNum,
+                newCount, tostring(okGrow), grownNum,
                 okGrow and "" or (" err=" .. tostring(errGrow))))
         end
         return
@@ -367,29 +391,42 @@ local function injectMainEntry(menu)
         crumb(string.format("survived canOffer ok=%s", tostring(okAvail)))
         offered = okAvail and avail == true
     end
+    -- ourWidget is CACHED module state surviving across wheel opens - crash
+    -- #8 was a re-open 48 minutes after a clean first open, so every touch
+    -- of the cached handle is a prime suspect and gets its own bracket
     if offered and ourWidgetGreyed and ourWidget then
         -- recreating restores the widget's default text color
-        pcall(function()
+        crumb("entering ungrey remove")
+        local okR = pcall(function()
             if ourWidget:IsValid() then ourWidget:RemoveFromParent() end
         end)
+        crumb(string.format("survived ungrey remove ok=%s", tostring(okR)))
         ourWidget = nil
         ourWidgetGreyed = false
     end
-    if not (ourWidget and ourWidget:IsValid()) then
+    crumb("entering cached-widget IsValid")
+    local widgetAlive = false
+    pcall(function() widgetAlive = (ourWidget and ourWidget:IsValid()) == true end)
+    crumb(string.format("survived cached-widget IsValid alive=%s", tostring(widgetAlive)))
+    if not widgetAlive then
         crumb("entering makeLabelWidget")
         ourWidget = makeLabelWidget(menu, labelText())
-        crumb("survived makeLabelWidget")
+        crumb(string.format("survived makeLabelWidget widget=%s", tostring(ourWidget ~= nil)))
         ourWidgetGreyed = false
     end
     if not ourWidget then
         if Config.devMode then Log("[radial] label widget creation failed") end
         return
     end
+    crumb("entering relabel SetText")
     local relabel = toText(labelText())
     if relabel then pcall(function() ourWidget:SetText(relabel) end) end
+    crumb("survived relabel SetText")
     if not offered and not ourWidgetGreyed then
+        crumb("entering grey read+apply")
         local flat = readGrey(menu)
         ourWidgetGreyed = applyGrey(ourWidget, flat)
+        crumb(string.format("survived grey read+apply applied=%s", tostring(ourWidgetGreyed)))
         if Config.devMode then
             Log(string.format("[radial] grey attempt: read=%s applied=%s",
                 flat and string.format("%.2f/%.2f/%.2f/%.2f", flat.R, flat.G, flat.B, flat.A) or "nil",
@@ -401,13 +438,17 @@ local function injectMainEntry(menu)
     -- keeps the AdditionalWidget map intact for hover highlights
     local sawOk = true
     for i, lbl in ipairs(labels) do
-        if lbl:IsValid() then
-            sawOk = saw(wheel, i - 1, lbl) and sawOk
+        -- a stale label is SKIPPED without failing sawOk (unchanged
+        -- behavior: the wheel keeps its hole, the fallback is not forced) -
+        -- but the skip now leaves a crumb instead of a silent index gap
+        if labelAlive(lbl, "saw main", i - 1) then
+            sawOk = saw(wheel, i - 1, lbl, "main") and sawOk
         end
     end
-    sawOk = saw(wheel, vanillaCount, ourWidget) and sawOk
+    sawOk = saw(wheel, vanillaCount, ourWidget, "main") and sawOk
     if sawOk then
         ourIndex = vanillaCount
+        crumb("window complete via saw")
         if Config.devMode then
             Log(string.format("[radial] Evolve entry injected at index %d via Set Additional Widget", ourIndex))
         end
@@ -424,11 +465,16 @@ local function injectMainEntry(menu)
         radius = math.sqrt(geo[1].x * geo[1].x + geo[1].y * geo[1].y)
         angle0 = math.atan(geo[1].x, -geo[1].y)
     end
+    -- the fallback runs exactly when the registrar already misbehaved, so
+    -- it is the path MOST likely to fault - every native cluster in it is
+    -- bracketed per index
     local function calcPos(idx)
         local out = {}
+        crumb(string.format("entering calcPos idx=%d", idx))
         local okC = pcall(function()
             wheel:CalcAdditionalWidgetPosition(idx, out)
         end)
+        crumb(string.format("survived calcPos idx=%d ok=%s", idx, tostring(okC)))
         if okC and type(out.X) == "number" and type(out.Y) == "number" then
             return out.X, out.Y
         end
@@ -437,7 +483,8 @@ local function injectMainEntry(menu)
         return radius * math.sin(th), -radius * math.cos(th)
     end
     local function addAndPlace(widget, idx)
-        pcall(function()
+        crumb(string.format("entering addAndPlace idx=%d", idx))
+        local okA = pcall(function()
             canvas:AddChildToCanvas(widget)
             local slot = canvasSlot(widget)
             slot:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } })
@@ -446,12 +493,14 @@ local function injectMainEntry(menu)
             local px, py = calcPos(idx)
             if px then slot:SetPosition({ X = px, Y = py }) end
         end)
+        crumb(string.format("survived addAndPlace idx=%d ok=%s", idx, tostring(okA)))
     end
     for i, lbl in ipairs(labels) do
-        if lbl:IsValid() then addAndPlace(lbl, i - 1) end
+        if labelAlive(lbl, "fallback", i - 1) then addAndPlace(lbl, i - 1) end
     end
     addAndPlace(ourWidget, vanillaCount)
     ourIndex = vanillaCount
+    crumb("window complete via fallback")
     if Config.devMode then
         Log(string.format("[radial] Evolve entry injected at index %d via slot fallback", ourIndex))
     end
@@ -471,8 +520,14 @@ local function buildSubmenu(menu)
 
     -- a single option still needs two segments for a drawable wheel
     local count = math.max(#options, 2)
-    local okGrow = pcall(function() wheel:RecalcMenuNum(count) end)
-    if not (okGrow and wheel.menuNum == count) then
+    crumb(string.format("entering sub RecalcMenuNum(%d)", count))
+    local grownSub = -1
+    local okGrow = pcall(function()
+        wheel:RecalcMenuNum(count)
+        grownSub = wheel.menuNum
+    end)
+    crumb(string.format("survived sub RecalcMenuNum ok=%s menuNum=%d", tostring(okGrow), grownSub))
+    if not (okGrow and grownSub == count) then
         if Config.devMode then Log("[radial] submenu recalc failed") end
         subMode = false
         return
@@ -481,17 +536,24 @@ local function buildSubmenu(menu)
     -- fresh widgets per build (runs once per submenu open): the default
     -- text color is the available state, blocked options get vanilla's
     -- no-otomo grey
+    crumb("entering sub greyRead")
     local grey = readGrey(menu)
+    crumb("survived sub greyRead")
     for i, opt in ipairs(options) do
+        crumb(string.format("entering sub makeLabelWidget %d", i))
         local w = makeLabelWidget(menu, optionLabel(opt))
+        crumb(string.format("survived sub makeLabelWidget %d widget=%s", i, tostring(w ~= nil)))
         subWidgets[i] = w
         if w then
             if opt.blocked then
+                crumb(string.format("entering sub applyGrey %d", i))
                 applyGrey(w, grey)
+                crumb(string.format("survived sub applyGrey %d", i))
             end
-            saw(wheel, i - 1, w)
+            saw(wheel, i - 1, w, "sub")
         end
     end
+    crumb("window complete via submenu")
 
     if Config.devMode then
         Log(string.format("[radial] submenu built with %d options", #options))
