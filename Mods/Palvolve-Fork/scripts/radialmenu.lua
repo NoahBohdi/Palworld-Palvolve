@@ -252,6 +252,14 @@ local function crumb(msg)
     end)
 end
 
+-- Error text fit for a crumb line: one line, bounded. The ladder is read line
+-- by line, so a multi-line Lua error would otherwise fake several stages.
+local function crumbErr(err)
+    local s = tostring(err or "?"):gsub("[\r\n]+", " ")
+    if #s > 120 then s = s:sub(1, 120) .. "..." end
+    return s
+end
+
 local function saw(wheel, idx, widget, mode)
     -- trailing table receives the Canvas OUT param. The label widgets were
     -- captured BEFORE RecalcMenuNum cleared the canvas, so a stale handle
@@ -508,8 +516,157 @@ end
 
 -- ---------------------------------------------------------------- submenu
 
+-- Segments carry the name alone. Requirements go to the middle of the wheel
+-- instead: with several targets open, a second line per segment turns the ring
+-- into a wall of text, and the segments are narrow enough that it wraps.
 local function optionLabel(opt)
     return opt.label or (opt.pair and opt.pair.to) or "?"
+end
+
+-- ---------------------------------------------------------------- center text
+
+-- The requirements of whatever the player is hovering, shown once in the middle
+-- of the ring (evolution.lua wraps them; the string arrives with its own line
+-- breaks). WBP_CommonRadialMenuBase carries a CenterWidget slot, but its inner
+-- structure is not ours to rely on, so this places its own label into the
+-- wheel's inner canvas at the center offset - the same widget class and the
+-- same canvas-slot route the segment labels already use.
+--
+-- Purely cosmetic, so it fails CLOSED per house rule: a structural failure (no
+-- inner canvas, a slot the layout library refuses) latches the whole center off
+-- for the session with ONE log line, while anything that could be transient -
+-- a widget the factory did not hand back this time - simply skips and is tried
+-- again on the next open. The wheel never depends on it either way.
+--
+-- Every native call below is bracketed like the injection window above: the
+-- cached widget is module state that survives across opens, which is exactly
+-- the shape crash #8 keeps pointing at, so it is revalidated on every touch and
+-- dropped the moment it reads stale.
+--
+-- CRUMB VOCABULARY. These crumbs share the file with the injection ladder, whose
+-- reading matrix treats ANY "ok=false" as "the fallback ran" and a terminal
+-- "window complete via ..." as proof the window survived. So nothing here writes
+-- an "ok=" token: a closer says `applied` (it worked), `skipped:<why>` (a benign
+-- soft-skip, no fault) or `failed:<err>` (the pcall actually raised). And every
+-- center line carries a PHASE word - `sub` inside the submenu build window,
+-- `hover` / `close` / `preopen` outside it - so a line sitting after a terminal
+-- is self-evidently a hover or a teardown, never a second window.
+local centerWidget = nil
+local centerDisabled = false
+
+local function innerCanvasOf(wheel)
+    local canvas = nil
+    pcall(function() canvas = wheel.CanvasPanel_Inner end)
+    if canvas and canvas:IsValid() then return canvas end
+    return nil
+end
+
+-- Drops the cached handle WITHOUT touching it. The teardown path uses this: the
+-- engine is dismantling the UI there, and calling into a widget it already freed
+-- is exactly the shape crash #8 keeps pointing at - while a handle that outlives
+-- the world switch is the same bug one reload later.
+local function dropCenterRef()
+    centerWidget = nil
+end
+
+local function clearCenter(phase)
+    if centerWidget then
+        crumb("entering center remove " .. phase)
+        local removed = false
+        local okR, errR = pcall(function()
+            if centerWidget:IsValid() then
+                centerWidget:RemoveFromParent()
+                removed = true
+            end
+        end)
+        crumb(string.format("survived center remove %s %s", phase,
+            okR and (removed and "applied" or "skipped:stale-widget")
+                or ("failed:" .. crumbErr(errR))))
+    end
+    centerWidget = nil
+end
+
+local function setCenterText(menu, text, phase)
+    if centerDisabled then return end
+
+    -- ONE bracket over every reflection read this call makes: menu, the cached
+    -- widget, and - when the label still has to be built - the wheel and its
+    -- inner canvas. Those last two used to run bare between crumbs, which is a
+    -- hole exactly where the ladder has to be tightest: a fault on them would
+    -- end the file on a closer that reads clean. The closer reports what was
+    -- OBTAINED, so a missing canvas is a fact on disk rather than an inference.
+    crumb("entering center guard " .. phase)
+    local menuAlive, widgetAlive, wheelAlive = false, false, false
+    local wheel, canvas = nil, nil
+    pcall(function() menuAlive = (menu and menu:IsValid()) == true end)
+    pcall(function() widgetAlive = (centerWidget and centerWidget:IsValid()) == true end)
+    if not widgetAlive then centerWidget = nil end
+    if menuAlive and not centerWidget then
+        wheel = wheelOf(menu)
+        -- re-read after wheelOf's own check: the latch below may only fire on a
+        -- wheel confirmed alive AT THIS MOMENT
+        if wheel then pcall(function() wheelAlive = wheel:IsValid() == true end) end
+        if wheelAlive then canvas = innerCanvasOf(wheel) end
+    end
+    crumb(string.format("survived center guard %s menu=%s widget=%s wheel=%s canvas=%s",
+        phase,
+        menuAlive and "alive" or "gone",
+        widgetAlive and "alive" or "stale",
+        wheel and (wheelAlive and "alive" or "stale") or "n-a",
+        canvas and "found" or (wheelAlive and "missing" or "n-a")))
+    if not menuAlive then return end
+
+    if not centerWidget then
+        -- transient: no wheel this open, or one whose validity could not be
+        -- confirmed - neither says the center is structurally impossible, so
+        -- this open is skipped and the next one tries again
+        if not wheelAlive then return end
+        if not canvas then
+            -- a wheel confirmed alive that has no inner canvas: genuinely
+            -- structural, nothing about that gets better on the next open
+            centerDisabled = true
+            Log("[radial] center text: no CanvasPanel_Inner - disabled for this session")
+            return
+        end
+        crumb("entering center makeLabelWidget " .. phase)
+        local widget = makeLabelWidget(menu, text or "")
+        crumb(string.format("survived center makeLabelWidget %s %s", phase,
+            widget and "applied" or "skipped:no-widget"))
+        if not widget then return end -- transient: the factory may answer next time
+        crumb("entering center place " .. phase)
+        local placed, errPlace = pcall(function()
+            canvas:AddChildToCanvas(widget)
+            local slot = canvasSlot(widget)
+            -- anchored to the middle of the canvas, then centered on itself, so
+            -- the text grows in both directions instead of off to one side
+            slot:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } })
+            slot:SetAlignment({ X = 0.5, Y = 0.5 })
+            slot:SetAutoSize(true)
+            slot:SetPosition({ X = 0.0, Y = 0.0 })
+        end)
+        crumb(string.format("survived center place %s %s", phase,
+            placed and "applied" or ("failed:" .. crumbErr(errPlace))))
+        centerWidget = widget
+        if not placed then
+            -- the canvas took the widget but the slot route did not work: take
+            -- the half-placed label back out and stop trying
+            clearCenter(phase)
+            centerDisabled = true
+            Log("[radial] center text: canvas slot refused - disabled for this session")
+        end
+        return
+    end
+
+    crumb("entering center SetText " .. phase)
+    -- a converter that hands back nothing is the transient half of the fail-
+    -- closed rule (toText already says so once per session) - a soft skip, not
+    -- a failure, and the closer has to say which of the two it was
+    local label = toText(text or "")
+    local okSet, errSet = false, nil
+    if label then okSet, errSet = pcall(function() centerWidget:SetText(label) end) end
+    crumb(string.format("survived center SetText %s %s", phase,
+        label and (okSet and "applied" or ("failed:" .. crumbErr(errSet)))
+            or "skipped:text-nil"))
 end
 
 local function buildSubmenu(menu)
@@ -553,6 +710,17 @@ local function buildSubmenu(menu)
             saw(wheel, i - 1, w, "sub")
         end
     end
+
+    -- The center starts empty and fills on the first hover, so an unhovered
+    -- wheel does not claim a target the player has not pointed at yet. Cosmetic,
+    -- and pcall'd for that reason: a Lua raise in the label must never cost the
+    -- terminal line below, because a ladder file that ends without one reads as
+    -- "the window never completed" - the one verdict the crash-#8 matrix trusts
+    -- most. The widget is skipped for this open; the wheel does not care.
+    local okCenter, errCenter = pcall(setCenterText, menu, "", "sub")
+    if not okCenter and Config.devMode then
+        Log("[radial] center text skipped: " .. tostring(errCenter))
+    end
     crumb("window complete via submenu")
 
     if Config.devMode then
@@ -571,6 +739,10 @@ local function subCommit()
     subMode = false
     subOptions = nil
     subHoverIdx = nil
+    subWidgets = {}
+    -- the wheel is on its way out here, so this is a close event and says so:
+    -- these lines land AFTER a terminal and must not read like a second window
+    clearCenter("close")
     if Config.devMode then
         Log(string.format("[radial] submenu commit: %s",
             opt and optionLabel(opt) or "no selection"))
@@ -598,14 +770,22 @@ end
 local function injectEntry(menu)
     local okAll, errAll = pcall(function()
         if subMode and (os.clock() - subModeSince) > 15 then
-            -- stale submenu state (reopen never happened): fall back
+            -- stale submenu state (reopen never happened): fall back. The label
+            -- widgets of that abandoned build are cached handles like the center
+            -- one, so their refs go too - a wheel this old may well be from
+            -- before a world switch
             subMode = false
             subOptions = nil
             subHoverIdx = nil
+            subWidgets = {}
+            clearCenter("preopen")
         end
         if subMode then
             buildSubmenu(menu)
         else
+            -- a leftover center label from an earlier submenu must never sit in
+            -- the middle of the plain action wheel
+            clearCenter("preopen")
             injectMainEntry(menu)
         end
     end)
@@ -625,7 +805,25 @@ function RadialMenu.init(evolutionApi)
         ourHover = false
         ExecuteInGameThread(function()
             pcall(function()
-                local opts, reason = api.listOptions()
+                -- listOptions now resolves a localized name, the conditions and
+                -- the full price PER TARGET for the center text, so it is a
+                -- native cluster of its own inside the open window and gets the
+                -- same bracket as the wheel calls
+                crumb("entering listOptions")
+                local okList, opts, reason = pcall(api.listOptions)
+                -- the option count is the verdict here: "ok" vocabulary is
+                -- spoken for by the injection ladder, where ok=false means the
+                -- fallback ran
+                crumb(okList
+                    and string.format("survived listOptions n=%d",
+                        (type(opts) == "table") and #opts or 0)
+                    or ("survived listOptions failed:" .. crumbErr(opts)))
+                if not okList then
+                    if Config.devMode then
+                        Log("[radial] listOptions failed: " .. tostring(opts))
+                    end
+                    return
+                end
                 if not (opts and #opts > 0) then
                     Log(reason or "No evolution available")
                     return
@@ -651,6 +849,9 @@ function RadialMenu.init(evolutionApi)
                 if not okOpen then
                     subMode = false
                     subOptions = nil
+                    -- the reopen never happened, so nothing is being built:
+                    -- this is the pre-open path rolling itself back
+                    clearCenter("preopen")
                 end
             end)
         end)
@@ -678,6 +879,13 @@ function RadialMenu.init(evolutionApi)
                     if newHover ~= subHoverIdx then
                         local wasMuted = savedHoverSound ~= nil
                         subHoverIdx = newHover
+                        -- The middle of the ring follows the hover: one target's
+                        -- requirements at a time, where there is room for them.
+                        -- Tagged `hover` because this fires long after the build
+                        -- window closed - the crumbs it writes sit past a
+                        -- terminal line and must not read like a new window.
+                        local hovered = newHover and subOptions and subOptions[newHover + 1] or nil
+                        setCenterText(menuRef, hovered and hovered.requirement or "", "hover")
                         if Config.devMode then
                             Log(string.format("[radial] sub hover idx=%s", tostring(newHover)))
                         end
@@ -771,7 +979,9 @@ function RadialMenu.init(evolutionApi)
                 pcall(function() wheel = self:get() end)
                 -- Close is what the engine calls while dismantling the UI on the
                 -- way back to the main menu, so the widget can already be gone
-                if wheel and wheel:IsValid() and isActionWheel(wheel) then
+                local wheelAlive = false
+                pcall(function() wheelAlive = (wheel and wheel:IsValid()) == true end)
+                if wheelAlive and isActionWheel(wheel) then
                     if cancelRequested then
                         if Config.devMode and (ourHover or subMode) then
                             Log("[radial] close: cancelled, nothing committed")
@@ -779,6 +989,8 @@ function RadialMenu.init(evolutionApi)
                         subMode = false
                         subOptions = nil
                         subHoverIdx = nil
+                        subWidgets = {}
+                        clearCenter("close")
                     elseif subMode then
                         subCommit()
                     else
@@ -787,6 +999,32 @@ function RadialMenu.init(evolutionApi)
                     restoreHoverSound(wheel)
                     wheelOpen = false
                     cancelRequested = false
+                elseif not wheelAlive then
+                    -- Teardown: the wheel is already freed, so the clear branch
+                    -- above is skipped and every cached HANDLE would otherwise
+                    -- sit in module state across the world switch, waiting for
+                    -- the next open to revalidate a pointer into a dead world.
+                    -- The refs are dropped WITHOUT touching the widgets - not
+                    -- even IsValid may be called on them here, which is why
+                    -- clearCenter is not what runs.
+                    -- Only handles are dropped. subMode/subOptions are pure Lua
+                    -- intent with a stale-timeout of their own, and a Close that
+                    -- merely failed to resolve its widget must not be able to
+                    -- cancel a submenu that is about to be built.
+                    if centerWidget or ourWidget then
+                        crumb("dropped cached widgets close (wheel gone, untouched)")
+                    end
+                    dropCenterRef()
+                    ourWidget = nil
+                    ourWidgetGreyed = false
+                    ourIndex = nil
+                    subWidgets = {}
+                    menuRef = nil
+                    -- the saved sound belongs to the wheel that just went away
+                    -- and restoreHoverSound would write it into whatever wheel
+                    -- comes next; the mute dies with its wheel, and the next one
+                    -- builds its sound from the blueprint default
+                    savedHoverSound = nil
                 end
                 ourHover = false
             end,

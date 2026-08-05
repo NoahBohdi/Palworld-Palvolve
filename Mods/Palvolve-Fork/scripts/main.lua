@@ -135,6 +135,32 @@ if Evolution and not Role.isDedicated() then
     end
 end
 
+-- Survival Guide pages describing the loaded tree. PalSchema data like the
+-- workbench stage above, so this only writes a file and the pages appear at the
+-- NEXT start. Pointless on a dedicated server, which has no guide to read them.
+--
+-- Generation hangs off the world-entry callback rather than off a timer: the
+-- species names the pages print do not exist before a world is up, and a
+-- load-time timer's window expires while the player is still in the menu. That
+-- callback slot already belongs to the server check, so the existing handler is
+-- CHAINED, never replaced - which is why this block sits after servercheck.init
+-- and not before it.
+if Evolution and not Role.isDedicated() then
+    local okGuide, errGuide = pcall(function()
+        local GuidePages = require("guidepages")
+        GuidePages.init(Evolution.displayName)
+        local NetChannel = require("netchannel")
+        local previous = NetChannel.onLocalEnterWorld
+        NetChannel.onLocalEnterWorld = function(char)
+            if previous then pcall(previous, char) end
+            pcall(GuidePages.onEnterWorld, char)
+        end
+    end)
+    if not okGuide then
+        Log("guide pages failed to load: " .. tostring(errGuide))
+    end
+end
+
 -- Egg filter (config-gated inside)
 local okEgg, errEgg = pcall(function()
     require("eggfilter").init()

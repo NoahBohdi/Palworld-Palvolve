@@ -44,7 +44,7 @@ local ModOptions = {}
 local MOD_NAME = "Palvolve"
 local SCHEMA_ID = "Palvolve-Fork"     -- stable forever: it names the framework's
                                       -- settings file (<id>.ini)
-local SCHEMA_VERSION = 199            -- integer, tracks Config.modVersion 1.9.9.
+local SCHEMA_VERSION = 1100           -- integer, tracks Config.modVersion 1.10.0.
                                       -- PURELY INFORMATIONAL: the framework
                                       -- writes it into a comment line at the top
                                       -- of <id>.ini and never reads or compares
@@ -315,7 +315,7 @@ local ROWS = {
     {
         key = "worksuitRefresh", type = "boolean", default = true,
         mode = "live", label = "Work Suitability Refresh",
-        desc = "Work ranks update at the swap, not at the next world load.",
+        desc = "Native companion switches work to the new species at the swap.",
     },
     {
         key = "techLevelCap", type = "integer", default = 10,

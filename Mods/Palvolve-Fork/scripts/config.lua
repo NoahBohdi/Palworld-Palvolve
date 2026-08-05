@@ -1,4 +1,4 @@
-﻿-- Palvolve configuration: evolution map and settings.
+-- Palvolve configuration: evolution map and settings.
 -- Categories: "evolution" (small -> big form), "funchain" (across family lines),
 -- "adaptation" (element variant). stone: "evolution" | "adaptation" - item costs
 -- only apply while requireStone is true.
@@ -84,9 +84,14 @@ local Config = {
     -- [diag] sequence telemetry in the log.
     devMode = false,
 
+    -- Reveal telemetry, on top of devMode. Its own switch because it keeps a
+    -- polling closure alive for the whole reveal, and two overlapping runs of
+    -- it have killed the game with "Ref was not function".
+    diagReveal = false,
+
     -- Mod version, reported to connected clients by the host handshake. Keep in
     -- sync with Info.json (the release flow checks this).
-    modVersion = "1.9.9",
+    modVersion = "1.10.0",
 
     -- In-session work-suitability refresh: after a species swap the pal's
     -- work-style cache (CraftSpeeds, Transient) still describes the OLD form
@@ -1728,6 +1733,85 @@ function Config.findPairs(characterId)
     return result
 end
 
+-- Identity of a tree, as a short hex string. FNV-1a over the canonicalized pair
+-- list: sorted, so two configs that hold the same pairs in a different order
+-- hash the same, and only the fields that decide what an evolution DOES take
+-- part. A host and a client comparing this can tell whether they are playing by
+-- the same rules without moving the tree itself across the wire.
+--
+-- The canonical line EXTENDS upstream's (from>to|category|minLevel|stone|conds)
+-- by the three fork-only fields that change what a pair does - free, anyOf and
+-- an explicit materials list - because two fork maps differing only in them are
+-- different trees and must never hash the same. nil and {} stay distinct for
+-- materials (an empty list is a pair's way of buying out of the derived bill),
+-- which is what the "-" marker is for. The at-most/counted conditions
+-- (hpBelow:N, inParty:Id:N) need nothing extra: they ARE condition ids and
+-- travel inside the two sorted lists.
+--
+-- minLevel prints with %g, never %d: a config_user number can arrive as 2.5 and
+-- %d raises on a float in Lua 5.4 (house rule), while %g stays deterministic.
+function Config.treeHash(map)
+    map = map or Config.map
+    if type(map) ~= "table" then return "0" end
+
+    -- a condition list as one sorted term: order inside the list is authoring
+    -- noise, not meaning
+    local function sortedList(list)
+        if type(list) ~= "table" or #list == 0 then return "" end
+        local out = {}
+        for _, c in ipairs(list) do table.insert(out, tostring(c)) end
+        table.sort(out)
+        return table.concat(out, ",")
+    end
+
+    local lines = {}
+    for _, p in ipairs(map) do
+        if p.enabled then
+            local mats = "-"
+            if type(p.materials) == "table" then
+                local items = {}
+                for _, m in ipairs(p.materials) do
+                    table.insert(items, string.format("%s*%g",
+                        tostring(m.id), tonumber(m.count) or 0))
+                end
+                table.sort(items)
+                mats = table.concat(items, ",")
+            end
+            table.insert(lines, string.format("%s>%s|%s|%g|%s|%s|%s|%s|%s",
+                tostring(p.from), tostring(p.to), tostring(p.category or ""),
+                tonumber(p.minLevel) or 0, tostring(p.stone or ""),
+                sortedList(p.conditions),
+                p.free and "free" or "",
+                sortedList(p.anyOf),
+                mats))
+        end
+    end
+    table.sort(lines)
+
+    -- FNV-1a, with the 32-bit multiply split into 16-bit halves. The plain
+    -- form overflows into a float on the way, and a float has no integer
+    -- representation for the next xor - which means the same tree would hash
+    -- differently depending on where it ran.
+    -- Hex literals, because a decimal constant past 2^31 can arrive as a float
+    -- in a Lua that maps numbers onto doubles, and a float cannot be xored.
+    local PRIME = 0x01000193
+    local hash = 0x811C9DC5
+
+    local function mix(byte)
+        hash = hash ~ byte
+        -- every intermediate stays under 2^33 on purpose
+        local lo = ((hash & 0xFFFF) * PRIME) & 0xFFFFFFFF
+        local hi = ((((hash >> 16) & 0xFFFF) * PRIME) & 0xFFFF) << 16
+        hash = (lo + hi) & 0xFFFFFFFF
+    end
+
+    for _, line in ipairs(lines) do
+        for i = 1, #line do mix(line:byte(i)) end
+        mix(10)     -- record separator, so concatenation cannot forge a match
+    end
+    return string.format("%08x", hash), #lines
+end
+
 -- Reverse/forward maps for the egg filter, split by category so eggs follow
 -- EVOLUTION chains only. Funchain links are always excluded.
 --   evoParents[to]    = { evolution froms }
@@ -1923,20 +2007,49 @@ Config.userDir = (function()
     return localAppData .. "\\Pal\\Saved\\Palvolve"
 end)()
 
+-- Where this mod's own scripts folder would find a config_user.lua, or nil.
+-- The AppData copy wins over that one, so an edit there changes nothing and
+-- reads as the mod ignoring the config - worth naming in the log.
+local function scriptsConfigPath()
+    local found = nil
+    pcall(function() found = package.searchpath("config_user", package.path) end)
+    return found
+end
+
 -- Optional user overlay: the configurator at palvolve.doodesch.de generates
 -- a config_user.lua. It replaces the pair map wholesale and merges a
 -- whitelist of globals. Preferred location (identical on every PC, works for
 -- Workshop installs where the mod folder is managed by Steam):
 --   %LocalAppData%\Pal\Saved\Palvolve\config_user.lua
 -- Fallback: next to this file. Mod updates never touch the user file.
+--
+-- Returns the table, the path it came from, and every path this pass actually
+-- LOOKED at - the fallback notice below names them, so "the mod ignores my
+-- config" answers itself from the log instead of from a support thread.
 local function loadUserConfig()
+    local checked = {}
     local dir = Config.userDir
     if dir then
         local path = dir .. "\\config_user.lua"
-        local chunk = loadfile(path)
-        if chunk then
-            local okChunk, result = pcall(chunk)
-            if okChunk and type(result) == "table" then return result, path end
+        table.insert(checked, path)
+        -- existence is probed separately from loadfile so a file that IS there
+        -- but does not compile reports its syntax error, instead of falling
+        -- through silently as if nothing had been dropped in the folder
+        local present = io.open(path, "r")
+        if present then
+            present:close()
+            local chunk, loadErr = loadfile(path)
+            if not chunk then
+                print(string.format("[Palvolve] user config at %s does not compile: %s\n",
+                    path, tostring(loadErr)))
+            else
+                local okChunk, result = pcall(chunk)
+                if okChunk and type(result) == "table" then
+                    return result, path, checked
+                end
+                print(string.format("[Palvolve] user config at %s did not return a table: %s\n",
+                    path, tostring(result)))
+            end
         else
             -- make the documented drop folder exist so users only have to
             -- paste the path; probe first to avoid a shell call on every start
@@ -1949,12 +2062,14 @@ local function loadUserConfig()
             end
         end
     end
+    local fallback = scriptsConfigPath()
+    table.insert(checked, fallback or "scripts\\config_user.lua")
     local okReq, result = pcall(require, "config_user")
-    if okReq and type(result) == "table" then return result, "scripts" end
-    return nil
+    if okReq and type(result) == "table" then return result, fallback or "scripts", checked end
+    return nil, nil, checked
 end
 
-local user, userSource = loadUserConfig()
+local user, userSource, userChecked = loadUserConfig()
 if user then
     if type(user.map) == "table" then
         local cleaned = {}
@@ -2003,6 +2118,12 @@ if user then
             end
         end
         if #cleaned > 0 then
+            -- Keep the shipped tree reachable. Two processes running the same
+            -- mod version ship the same built-in map, so a client that knows
+            -- the host runs the built-in tree already holds it byte for byte
+            -- and needs nothing transferred. Dropping the reference here would
+            -- make that impossible for anyone who loaded their own config.
+            Config.builtinMap = Config.builtinMap or Config.map
             Config.map = cleaned
             evoParentsCache = nil
         end
@@ -2014,6 +2135,15 @@ if user then
         if user.eggFilter.gateCrossAdaptations ~= nil then
             Config.eggFilter.gateCrossAdaptations = user.eggFilter.gateCrossAdaptations == true
         end
+    end
+    -- Whitelisted on purpose: the diagnostics that name a CharacterID sit behind
+    -- devMode, and the copy next to the mod belongs to Steam on a Workshop
+    -- install, where the next update reverts an edit to it.
+    if user.devMode ~= nil then
+        Config.devMode = user.devMode == true
+    end
+    if user.diagReveal ~= nil then
+        Config.diagReveal = user.diagReveal == true
     end
     if user.requireStone ~= nil then
         Config.requireStone = user.requireStone == true
@@ -2174,6 +2304,17 @@ if user then
         end
     end
     print(string.format("[Palvolve] user config loaded (%d pairs, %s)\n", #Config.map, tostring(userSource)))
+    local shadowed = scriptsConfigPath()
+    if shadowed and shadowed ~= userSource then
+        print(string.format("[Palvolve] a second config_user.lua sits at %s and is IGNORED while the one above loads\n",
+            shadowed))
+    end
+else
+    -- Without this line a config that never arrived is indistinguishable from one
+    -- that loaded: the mod just runs its built-in tree, and the only symptom is a
+    -- species the player configured showing no evolution at all.
+    print(string.format("[Palvolve] no user config found, running the built-in tree (%d pairs). Checked: %s\n",
+        #Config.map, table.concat(userChecked or {}, ", ")))
 end
 
 -- ===================== In-game options (third layer) =======================

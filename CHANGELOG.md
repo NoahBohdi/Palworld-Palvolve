@@ -1,6 +1,22 @@
 # Changelog
 
-## [1.9.9] - 2026-08-01 (community build, with the author's permission)
+## [1.10.0] - 2026-08-05 (community build, with the author's permission)
+
+Full upstream sync: everything from DooDesch's Palvolve 1.4.3 and 1.5.0 now lives in the fork. All of the ported behavior below is his work; the credit is his.
+
+### Added
+
+- **Work suitability follows the evolution at the Pal itself** (upstream 1.5.0). Evolve a hauler into a miner and the base camp hands out mining, not a relog later - the answer the game asks through a path scripts can never reach now comes from the mod's native companion, which locates that path at startup, checks it against the game's own answers across every work type, and leaves it alone (saying so in the log) if a game update moves it. The bundled companion is updated to upstream's 1.5.0 build. The fork keeps its own measured refresh pipeline from the 1.8.x investigation as the fallback when the companion is absent - and as developer-mode forensics, where its receipts still measure only what the mod's own writes changed, never what the native override serves.
+- **The Survival Guide carries the evolution tree your world actually runs** (upstream 1.5.0): every species that can evolve, what each target needs, and what it costs, in the game's own guide screen. Pages regenerate from your configuration and appear at the next game start, like every guide entry. The fork builds its pages in small time-budgeted slices - this tree runs hundreds of routes, and upstream's single build would hitch the game thread - and waits for the game's text tables to wake before the first slice, so pages never carry raw internal ids.
+- **The evolve wheel names what a target asks for** (upstream 1.5.0): hovering a target shows its level, conditions and materials in the middle of the wheel. Every native call this adds inside the wheel-injection window joins the crash-forensics breadcrumb ladder, in vocabulary the ladder's reading rules cannot confuse with its own.
+- **`!palvolve tree`** (upstream 1.5.0) answers which tree a world runs: a short identity hash, the pair count, and whether it is the built-in one. The fork's hash also covers its own pair fields (free, either/or groups, explicit materials), so two fork trees differing only there still read apart.
+- **A greyed-out Evolve entry tells the player why** (upstream 1.4.3/1.5.0), once per cause per session - host not confirmed, no Pal out, someone else's Pal, or nothing configured for the species - and the log names the reason whenever it changes.
+- **Config loading diagnostics** (upstream 1.5.0): a missing `config_user.lua` now says so and names the folders it checked; one that does not compile reports its syntax error instead of being skipped in silence; a second copy sitting next to the mod's scripts is named and ignored.
+- **`devMode = true` can go into your own `config_user.lua`** (upstream 1.5.0), where it survives updates - it used to require editing a mod file that every sync overwrote. The reveal-diagnostics switch (`diagReveal`) rides along.
+
+### Fixed
+
+- Evolution material and stone names in the new guide pages and wheel text resolve at message time in your game language, and the new text is localized in all 17 languages via upstream's own catalog.
 
 ### Fixed
 

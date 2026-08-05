@@ -299,6 +299,14 @@ local function palDisplayName(id)
     return name or id
 end
 
+-- Exported for the guide pages, which name every species in the configured tree
+-- and must read the same localized names the wheel shows - a second lookup route
+-- would drift the moment one of them gained a fallback the other lacks. Thin
+-- wrapper only: the cache and the world-not-ready retry stay here.
+function Evolution.displayName(id)
+    return palDisplayName(id)
+end
+
 -- Warms the submenu labels while the MAIN wheel is still open: the localized
 -- name lookups cost ~30 ms each on first use, so doing them here means the
 -- Evolve click later builds its options from the cache without delay.
@@ -1119,6 +1127,9 @@ local worksuitCrumbHeader = false
 -- entirely inside pcall: an io failure must NEVER break an evolution.
 -- Append-only by design; an orphaned "entering X" from a crashed run is the
 -- evidence, so nothing here ever truncates the file.
+-- Declared ahead of WorkNative because the companion bridge below is bracketed
+-- with it: a helper defined after the function that uses it is not an upvalue
+-- of that function at all.
 local function worksuitCrumb(line)
     pcall(function()
         if not worksuitCrumbPath then
@@ -1140,6 +1151,79 @@ local function worksuitCrumb(line)
         f:flush()
         f:close()
     end)
+end
+
+-- The companion's half of the work-suitability story, and the only half that
+-- ever reaches the screen on this build: the H2 verdict (v1.8.8) proved the
+-- Team/Palbox panel and the base camp read a NATIVE cache built when the
+-- individual param is constructed, so every Lua WRITE lands in the save struct
+-- and is never read back in-session. PalvolveNative_SetWorkSuitability
+-- post-hooks the READ instead and answers with the species the pal is now.
+-- One table rather than three locals: this chunk sits near Lua's 200
+-- top-level-local ceiling and each new name is a real cost.
+local WorkNative = {
+    announced = false,  -- the "companion missing" line, once per session
+    installed = false,  -- the "override installed" line, once per session
+}
+
+-- True when the companion dll exported its hook into this Lua state. Cheap
+-- enough to ask per call, and it must be asked per call: the dll can finish
+-- loading after the first evolution of a session.
+function WorkNative.present()
+    return type(PalvolveNative_SetWorkSuitability) == "function"
+end
+
+-- Hands the parameter object to the companion and reports whether the override
+-- took. The caller uses the answer for one thing only: whether the receipts may
+-- still promise the panel catches up "after a save & reload" (with an override
+-- installed they may not - the getters answer live from here on).
+-- The parameter object goes over AS-IS. An upstream build sent a key built in
+-- Lua instead, and its GetFullName fallback handed the native side a name where
+-- it expected an instance id, which installed nothing at all.
+-- A false answer is normal and harmless: an alpha's species is resolved natively
+-- from the RAW BOSS_ id and the character DB has no row for some of them. The
+-- native side logs that itself; nothing latches here, so the next evolution
+-- (and the next species) gets a clean try.
+function WorkNative.apply(param)
+    if not WorkNative.present() then
+        if not WorkNative.announced then
+            WorkNative.announced = true
+            Log("[worksuit] native companion missing - values update after a relog")
+        end
+        return false
+    end
+    if not (param and param:IsValid()) then return false end
+    -- BRACKETED like every other unproven native bridge in this file: the
+    -- companion's exported hook has never fired on this machine, and a fault
+    -- inside a dll export is pcall-transparent - it takes the process with no
+    -- Lua error and no log flush, so the only witness is the line already on
+    -- disk. The cid is read first (a proven getter) so the entering line names
+    -- the pal, and the closer carries BOTH verdicts: whether the pcall returned
+    -- at all, and what the companion itself answered.
+    local cid = "?"
+    pcall(function() cid = tostring(param:GetCharacterID():ToString()) end)
+    worksuitCrumb("entering native SetWorkSuitability cid=" .. cid)
+    local called, ok, msg = pcall(PalvolveNative_SetWorkSuitability, param)
+    worksuitCrumb(string.format("survived native SetWorkSuitability cid=%s %s", cid,
+        called and string.format("returned=%s msg=%s", tostring(ok), tostring(msg))
+            or ("raised err=" .. tostring(ok))))
+    if not called then
+        Log("[worksuit] native call failed: " .. tostring(ok))
+        return false
+    end
+    if not ok then
+        Log("[worksuit] native override refused: " .. tostring(msg))
+        return false
+    end
+    if not WorkNative.installed then
+        WorkNative.installed = true
+        Log("[worksuit] native companion override installed: " .. tostring(msg))
+    else
+        -- the species the native side resolved, which is the one the getters
+        -- report from here on - its own answer, never our guess
+        Log("[worksuit] native override now reading as " .. tostring(msg))
+    end
+    return true
 end
 
 -- an unknown ordinal prints its number (%g: a tonumber'd enum may arrive as
@@ -1265,7 +1349,10 @@ local function censusSuitArray(arr)
 end
 
 local function refreshWorkSuitability(param, playerCtx, actor)
-    -- kill switch: false = stock behavior, new work styles at save & reload
+    -- kill switch: false = stock behavior, new work styles at save & reload.
+    -- It gates the companion too - "stock" has to mean the override is not
+    -- installed either, or the switch would only turn off the half that never
+    -- worked.
     if Config.worksuitRefresh == false then return end
     local okAll = pcall(function()
         if not (param and param:IsValid()) then return end
@@ -1286,6 +1373,21 @@ local function refreshWorkSuitability(param, playerCtx, actor)
             return
         end
         worksuitLast.cid, worksuitLast.at = cid, nowT
+
+        -- With the companion loaded, everything below this point is forensics
+        -- rather than the fix: the override answers the getters directly, and
+        -- the save-struct rebuild it replaced never reached a single reader.
+        -- So outside devMode we go straight to it and the census/write/read-back
+        -- stages are skipped whole - together with every receipt that measures
+        -- them, because a receipt printed over stages that did not run would be
+        -- claiming deltas nobody read. Without the companion nothing changes:
+        -- the full pipeline runs regardless of devMode, since then the
+        -- save-struct write is the only lever there is.
+        if WorkNative.present() and not Config.devMode then
+            WorkNative.apply(param)
+            return
+        end
+
         local before = readSuitVector(param)
         if Config.devMode then Log("[worksuit] before: " .. vecString(before)) end
         local function changes(after)
@@ -1616,6 +1718,14 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         local after = readSuitVector(param)
         local parts = changes(after)
         if Config.devMode then Log("[worksuit] after: " .. vecString(after)) end
+
+        -- The companion goes LAST, strictly after the after-vector is read: every
+        -- before/after receipt below names the craftspeeds rebuild as the
+        -- mechanism, and a delta the override produced would be booked to a write
+        -- that never made it out of the save struct. Attribution law - the
+        -- receipts may only claim what they measured.
+        local nativeOk = WorkNative.apply(param)
+
         if #parts > 0 then
             -- a delta may only be CLAIMED by a write that actually ran: a
             -- rank that moved on its own (engine re-derive between the two
@@ -1643,8 +1753,14 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                     end
                 end
                 if incomplete then
-                    msg = msg .. " (some ranks did not take - a save & reload"
-                        .. " completes them)"
+                    -- with the override installed a stuck slot in the save
+                    -- struct costs the player nothing in-session: the reads
+                    -- the panel and the camp make never touch that array
+                    msg = msg .. (nativeOk
+                        and " (some ranks did not take in the save struct - the"
+                            .. " native override serves the live reads)"
+                        or " (some ranks did not take - a save & reload"
+                            .. " completes them)")
                 end
                 Log(msg)
             end
@@ -1666,11 +1782,18 @@ local function refreshWorkSuitability(param, playerCtx, actor)
         -- v1.8.4 receipt conflated two of them and called a vanished write
         -- "already correct" (law: a no-delta receipt must MEASURE which
         -- nothing it is, never guess). None of these latch the PROOF flag.
+        -- Every "not applied yet" tail below ends on a save & reload, which
+        -- stops being the truth on offer the moment the override installs: the
+        -- getters answer with the new species from this call on. Only the
+        -- closing clause moves - the measured half of each line is untouched,
+        -- and a companion-less run reads exactly as it always did.
         if Config.devMode or not worksuitQuietNoted then
             worksuitQuietNoted = true
             if not sourced then
-                Log("[worksuit] rebuild not attempted (" .. noWhy .. ") - new "
-                    .. "work styles apply after a save & reload")
+                Log("[worksuit] rebuild not attempted (" .. noWhy .. ") - "
+                    .. (nativeOk and "the native override serves the new work "
+                        .. "styles live" or "new work styles apply after a "
+                        .. "save & reload"))
             else
                 local matched, readable = true, false
                 for s = 1, 13 do
@@ -1683,7 +1806,9 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                     -- measure-never-guess: an all-unreadable vector proves
                     -- nothing about the write either way
                     Log("[worksuit] rank getter unreadable - cannot verify "
-                        .. "the rebuild; work styles apply after a save & reload")
+                        .. "the rebuild; " .. (nativeOk and "the native override "
+                        .. "serves the live reads" or "work styles apply after "
+                        .. "a save & reload"))
                 elseif matched then
                     Log("[worksuit] ranks already match the species - "
                         .. "nothing to change")
@@ -1692,14 +1817,23 @@ local function refreshWorkSuitability(param, playerCtx, actor)
                     -- the save-struct array holds the new ranks (fresh-handle
                     -- read-back matched target) but the getter/panel read a
                     -- native-side cache built at construction - unreachable
-                    -- from Lua data writes on this build
-                    Log("[worksuit] ranks written to the save struct, but the "
-                        .. "game displays a native-side copy this build won't "
-                        .. "let us touch - the panel updates at next save & reload")
+                    -- from Lua data writes on this build. The companion is the
+                    -- answer to exactly that: it hooks the READ, so the same
+                    -- measurement now ends somewhere else entirely.
+                    if nativeOk then
+                        Log("[worksuit] ranks written to the save struct, and "
+                            .. "the native override now serves the live reads - "
+                            .. "no reload needed")
+                    else
+                        Log("[worksuit] ranks written to the save struct, but the "
+                            .. "game displays a native-side copy this build won't "
+                            .. "let us touch - the panel updates at next save & reload")
+                    end
                 else
                     Log("[worksuit] write did not stick - ranks unchanged "
-                        .. "(all variants tried); new work styles apply after "
-                        .. "a save & reload")
+                        .. "(all variants tried); " .. (nativeOk and "the native "
+                        .. "override serves the live reads" or "new work styles "
+                        .. "apply after a save & reload"))
                 end
             end
         end
@@ -1743,6 +1877,12 @@ end
 -- (position, attach parent, movement mode, scale, height above the player)
 local function startRevealDiagnostics(holderRef, label, playerCtx)
     if not Config.devMode then return end
+    -- Opt-in ON TOP of devMode (Config.diagReveal, default false). Each call
+    -- leaves a LoopAsync closure running for 12s with an ExecuteInGameThread
+    -- nested inside it; two evolutions in quick succession overlap two of them
+    -- and the game dies with "Ref was not function" - the callback GC trap. Off
+    -- by default so a devMode session can evolve repeatedly at all.
+    if not Config.diagReveal then return end
     local ticks = 0
     LoopAsync(500, function()
         ticks = ticks + 1
@@ -3328,6 +3468,82 @@ function Evolution.isArmed()
     return pending ~= nil and (os.clock() - pending.armedAt) <= Config.confirmWindowSeconds
 end
 
+-- Why the radial entry was last greyed, and which causes the player has already
+-- been told about. canOffer runs on every wheel rebuild, so the reason is written
+-- only when it CHANGES - logging every call would put one line per frame in the
+-- file, and logging nothing is what shipped the bug this replaces: "not your
+-- pal", "nothing configured for this species" and "host not confirmed" all
+-- render the same grey entry and were otherwise indistinguishable.
+-- ONE table, not four locals: this chunk sits near Lua's 200 top-level-local
+-- ceiling and every name spent here is a name the next feature cannot have.
+local Diag = {
+    lastOfferReason = nil,  -- the log reason currently in force, nil while offered
+    toldReasons = {},       -- player-facing lines already spent, keyed by text
+}
+
+-- Player-facing half of the verdict. The log line names the cause for support;
+-- this names it for the person looking at a grey entry, who otherwise gets
+-- nothing to act on. Once per distinct cause per session - at wheel-rebuild rate
+-- anything less selective is chat spam - and through the same surfaces (and the
+-- same evolveNotify truth table) announceEvolution uses, so a player who turned
+-- prompts off does not start getting these instead. Always the LOCAL player:
+-- canOffer only ever judges this machine's own wheel.
+-- ATTRIBUTION, not caution: canOffer is called by the radial wheel from INSIDE
+-- its bracketed injection window (radialmenu.lua pcalls it between an "entering
+-- canOffer" crumb and its closer). A native fault in a toast or a chat line
+-- fired from here would therefore be read off the crash-#8 ladder as "canOffer
+-- killed the process", and the wrong suspect would be convicted. So this half
+-- runs no native at all: it decides in pure Lua and hands the announce to a
+-- one-tick deferral - the chatcommands shape, fired-latch per the crash-#7 law -
+-- by which time the wheel's window is long closed.
+function Diag.tell(msg)
+    if type(msg) ~= "string" or msg == "" or Diag.toldReasons[msg] then return end
+    local off = not Config.evolveNotify or Config.evolveNotify.enabled == false
+    if off then return end
+    -- Latched BEFORE scheduling, exactly as the synchronous version latched
+    -- before it announced: canOffer runs at wheel-rebuild rate, and a second
+    -- call arriving before the tick fires must not queue the same line twice.
+    -- The cause is still spent only once a surface was actually TRIED, so the
+    -- deferred half puts it back when the world has no local player yet -
+    -- otherwise the one line the player was owed would be eaten silently.
+    Diag.toldReasons[msg] = true
+    local told = false
+    LoopAsync(1, function()
+        if told then return true end
+        told = true
+        ExecuteInGameThread(function()
+            pcall(function()
+                local playerCtx = Role.localPlayerCtx()
+                if not playerCtx then
+                    Diag.toldReasons[msg] = nil
+                    -- verdict() only re-tells on a CHANGED reason string; an
+                    -- identical reason recurring after this un-latch would
+                    -- otherwise never be delivered (fix-verify 7b).
+                    Diag.lastOfferReason = nil
+                    return
+                end
+                -- no target species here, so the toast goes out without a
+                -- portrait (the helper's icon step is guarded on the id and
+                -- simply skips)
+                pcall(localEvolutionToast, playerCtx, msg, nil)
+                if Config.evolveNotify.chatFallback ~= false then
+                    pcall(Role.chat, playerCtx, "[Palvolve] " .. msg)
+                end
+            end)
+        end)
+        return true
+    end)
+end
+
+function Diag.verdict(reason, playerMsg)
+    if reason ~= Diag.lastOfferReason then
+        Diag.lastOfferReason = reason
+        Log(reason and ("Evolve unavailable: " .. reason) or "Evolve available")
+        if reason then Diag.tell(playerMsg) end
+    end
+    return reason
+end
+
 -- Light-weight availability for the radial label: an owned pal is
 -- summoned and has at least one configured option. Level and costs are
 -- only checked in the submenu - this runs on every wheel rebuild.
@@ -3335,35 +3551,147 @@ function Evolution.canOffer()
     -- grey the radial entry while the host is unconfirmed as a Palvolve host; the
     -- reason is surfaced when the player opens it (listOptions) or presses F2, not
     -- as a preemptive banner
-    if ServerCheck.blocked() then return false end
-    local why = Config.devMode and {} or nil
-    local function verdict(name, v)
-        if why then table.insert(why, name .. "=" .. tostring(v)) end
-        return v
+    if ServerCheck.blocked() then
+        Diag.verdict("this host is not confirmed as a Palvolve host",
+            I18n.msg("serverNoPalvolveShort"))
+        return false
     end
-    local ok, res = pcall(function()
+    -- returns nil when the entry may be offered, otherwise the log reason and
+    -- the line the player gets to see
+    local ok, reason, playerMsg = pcall(function()
         local playerCtx = Role.localPlayerCtx()
         local holder = findHolderFor(playerCtx, nil)
-        if not verdict("holder", holder ~= nil) then return false end
+        if not holder then
+            return "no otomo holder for the local player", I18n.msg("noPalSummoned")
+        end
         local actor = nil
         pcall(function() actor = holder:TryGetSpawnedOtomo() end)
-        if not verdict("actor", (actor and actor:IsValid()) == true) then return false end
+        if not (actor and actor:IsValid()) then
+            return "no pal summoned", I18n.msg("noPalSummoned")
+        end
         local param = paramOf(actor)
-        if not verdict("param+owned",
-            (param and isOwnedBy(param, playerCtx and playerCtx.playerUId)) ~= nil
-            and param ~= nil and isOwnedBy(param, playerCtx and playerCtx.playerUId)) then return false end
+        if not param then
+            return "the summoned pal has no individual parameter", I18n.msg("noPalSummoned")
+        end
+        -- ownership is judged AFTER the id is read, so the refusal can name the
+        -- pal it is about; a traded or gifted pal keeps the original catcher in
+        -- its save record and reads as someone else's while sitting in this
+        -- player's own party
         local id = baseCharacterId(param:GetCharacterID():ToString())
+        if not isOwnedBy(param, playerCtx and playerCtx.playerUId) then
+            return string.format("pal '%s' is not owned by this player", id),
+                I18n.msg("greyNotYours")
+        end
         local n = #Config.findPairs(id)
-        if why then table.insert(why, string.format("id='%s' pairs=%d", id, n)) end
-        if n == 0 then return false end
+        if n == 0 then
+            return string.format("no enabled pair configured for '%s'", id),
+                I18n.msg("hasNoEvolution", palDisplayName(id))
+        end
         prewarmNames(id)
-        return true
+        return nil
     end)
-    if why and not (ok and res == true) then
-        Log(string.format("[canOffer] GREY: pcallOk=%s res=%s | %s",
-            tostring(ok), tostring(res), table.concat(why, " ")))
+    if not ok then
+        Diag.verdict("availability check failed: " .. tostring(reason))
+        return false
     end
-    return ok and res == true
+    Diag.verdict(reason, playerMsg)
+    -- the external contract is unchanged: radialmenu pcalls this and wants a
+    -- plain boolean, never the reason
+    return reason == nil
+end
+
+-- The middle of the radial is a circle, not a line. A pair with six conditions
+-- and nine materials produces roughly 200 characters, so the text is wrapped per
+-- kind instead of being handed over as one run that would leave the circle on
+-- both sides.
+local CENTER_WIDTH = 30
+-- The circle has room for a handful of lines, not for a shopping list. Past this
+-- the price is summarised instead, so an absurd config cannot push the text out
+-- of the ring.
+local CENTER_MAX_LINES = 6
+
+-- Greedy word wrap. Breaks on spaces only, so an item name never gets cut in
+-- half, and a single word longer than the width stays on its own line rather
+-- than being sliced mid-character - cutting by bytes would land inside a
+-- multi-byte character in German, Russian or Japanese.
+local function wrapText(text, width, out)
+    local line = nil
+    for word in tostring(text):gmatch("%S+") do
+        if not line then
+            line = word
+        elseif #line + 1 + #word <= width then
+            line = line .. " " .. word
+        else
+            table.insert(out, line)
+            line = word
+        end
+    end
+    if line then table.insert(out, line) end
+end
+
+-- The requirements of one target as wrapped lines: level, then conditions, then
+-- price. The target's own name is left out because the wheel segment already
+-- carries it. Costs resolve against the pair's MINIMUM level, the earliest point
+-- the price applies, which is the level the guide pages quote too - not the
+-- pal's current level, which would price the same route differently on the wheel
+-- than in the guide.
+-- I18n.msg hands back the bare key when a catalog has no row for it, and the two
+-- short keys here arrive with the guide pages; until then the format falls back
+-- to plain English rather than printing "guideLevelShort" into the ring.
+local function requirementLine(pair, level, worldCtx)
+    local function short(key, fallback, ...)
+        local text = I18n.msg(key, ...)
+        if text == key then return string.format(fallback, ...) end
+        return text
+    end
+    local lines = {}
+    local minLevel = math.floor(tonumber(pair.minLevel) or 0)
+    -- config-derived number: never %d (a float throws in 5.4)
+    if minLevel > 0 then
+        wrapText(short("guideLevelShort", "Lv %g", minLevel), CENTER_WIDTH, lines)
+    end
+
+    local okCond, cond = pcall(Conditions.describe, pair)
+    if okCond and cond and cond ~= "" then wrapText(cond, CENTER_WIDTH, lines) end
+
+    -- where the price starts, so the cap below knows which tail is which
+    local priceAt = #lines + 1
+    local okCost, costList = pcall(Costs.resolve, pair, minLevel, worldCtx)
+    if okCost and type(costList) == "table" and #costList > 0 then
+        local before = #lines
+        local okDesc, text = pcall(Costs.describe, costList)
+        if okDesc and text and text ~= "" then
+            wrapText(text, CENTER_WIDTH, lines)
+            -- A price that does not fit is replaced by its own summary rather
+            -- than cut mid-list, so the player still learns there IS a cost and
+            -- how big it is. The full list is on the guide page.
+            if #lines > CENTER_MAX_LINES then
+                for i = #lines, before + 1, -1 do lines[i] = nil end
+                wrapText(short("costItemCount", "%g items", #costList),
+                    CENTER_WIDTH, lines)
+            end
+        end
+    end
+
+    -- The cap is on the WHOLE text, not on the price alone. Summarising the
+    -- price bounds the price; a pair with a wall of conditions fills the ring on
+    -- its own and pushed that summary straight back out of it, which is how a
+    -- line meant to keep the text inside the circle ended up outside it. The cut
+    -- therefore comes out of the tail of the CONDITIONS - the price (or its
+    -- summary) is the one thing the player cannot read anywhere else on this
+    -- screen - and the summary counts inside the cap like every other line.
+    while #lines > CENTER_MAX_LINES do
+        if priceAt > 2 then
+            table.remove(lines, priceAt - 1)
+            priceAt = priceAt - 1
+        else
+            -- nothing left to give: the price itself is what overflows
+            table.remove(lines)
+        end
+    end
+
+    if #lines == 0 then return nil end
+    return table.concat(lines, "\n")
 end
 
 -- All evolution/adaptation options for the currently summoned pal with
@@ -3394,6 +3722,12 @@ function Evolution.listOptions()
         -- token a connected client sends over the net channel (the host
         -- re-derives the pair from its own config at this index)
         local opt = { pair = pair, index = i, label = palDisplayName(pair.to) }
+        -- What this target asks for, short enough for a wheel segment and phrased
+        -- the way the guide pages phrase it. Without it the wheel names targets
+        -- and nothing else, so the only way to learn what an evolution costs was
+        -- to try it and read the refusal. Rendering is the radial's business;
+        -- the contract here is just "string or nil".
+        opt.requirement = requirementLine(pair, level, holder)
         if isAlpha and not swapTargetId(pair, true) then
             opt.blocked = I18n.msg("noAlphaFormShort", opt.label)
         elseif level < pair.minLevel then
@@ -3422,6 +3756,10 @@ opt.blocked = I18n.msg("needsLevelShort", opt.label, pair.minLevel, level)
         elseif existing.blocked and not opt.blocked then
             existing.pair = opt.pair
             existing.index = opt.index
+            -- the requirement text belongs to the pair, so it moves with it:
+            -- leaving the loser's line in place would price the surviving
+            -- variant by the conditions of the one it replaced
+            existing.requirement = opt.requirement
             existing.blocked = nil
         elseif existing.blocked and opt.blocked then
             existing.blocked = existing.blocked .. I18n.msg("orJoiner") .. opt.blocked
@@ -5623,10 +5961,18 @@ function Evolution.rollbackLast(playerCtx)
                     -- species/IV change (current HP may exceed the smaller
                     -- form's maximum otherwise)
                     pcall(function() p:FullRecoveryHP() end)
-                    -- no suitability refresh: no live context object exists
-                    -- here (the stale nil-ctx call was fix-verify's catch -
-                    -- it only burned the honest-line latch); a rollback's
-                    -- work styles apply after the next reload
+                    -- Re-point the work-suitability override at the species the
+                    -- pal is again, or the camp keeps assigning the evolved
+                    -- form's jobs for the rest of the session. The earlier
+                    -- nil-ctx call was pulled because the save-struct rebuild
+                    -- had no live context object here and only burned the
+                    -- honest-line latch; the companion needs nothing but the
+                    -- parameter, and the forward path's own 2s per-cid belt is
+                    -- what makes a repeat harmless (the CharacterID has just
+                    -- changed back, so this call is not one).
+                    if p:IsValid() then
+                        refreshWorkSuitability(p, nil, nil)
+                    end
                     reverted = true
                     -- Presentation, entirely optional: the revert above is
                     -- already done and durable, so a failure here only means
@@ -6134,6 +6480,36 @@ function Evolution.init()
         local ChatCommands = require("chatcommands")
         local okCmd = ChatCommands.init({
             rollback = function(senderCtx) Evolution.rollbackLast(senderCtx) end,
+            -- Which tree is this world running. Answers the support question
+            -- "are we even playing by the same rules" in one line, and it is the
+            -- same identity a host and a client can hold up against each other.
+            -- NOT dev-gated: it names no CharacterID, only the hash, the pair
+            -- count and where the map came from. config.lua owns treeHash and
+            -- builtinMap; an older config still resident (load order, a partial
+            -- update) degrades to a plain "unavailable" ack rather than throwing
+            -- inside a chat handler.
+            tree = function(senderCtx)
+                if type(Config.treeHash) ~= "function" then
+                    Role.ack(senderCtx, "[Palvolve] tree info unavailable")
+                    return
+                end
+                local okHash, hash, n = pcall(Config.treeHash)
+                if not (okHash and hash) then
+                    Role.ack(senderCtx, "[Palvolve] tree info unavailable")
+                    return
+                end
+                -- no built-in map to compare against means nothing replaced it
+                local origin = "custom"
+                if not Config.builtinMap then
+                    origin = "built-in"
+                else
+                    local okB, builtinHash = pcall(Config.treeHash, Config.builtinMap)
+                    if okB and builtinHash == hash then origin = "built-in" end
+                end
+                -- pair count comes from another module: floor + %g, never %d
+                Role.ack(senderCtx, string.format("[Palvolve] tree %s / %g pairs / %s",
+                    tostring(hash), math.floor(tonumber(n) or 0), origin))
+            end,
             -- dev-only aliases for probe keys that compact keyboards lack
             -- (END/INSERT); silent no-ops outside devMode
             free = function(senderCtx)
@@ -6259,8 +6635,14 @@ function Evolution.init()
                         table.insert(out, string.format("  [%d] ->%s cat=%s stone=%s lvl=%d en=%s",
                             i, p.to, tostring(p.category), tostring(p.stone), p.minLevel or -1, tostring(p.enabled)))
                     end
+                    -- canOffer keeps its own reason now, so the probe reads that
+                    -- instead of re-deriving a breadcrumb list beside it: one
+                    -- source of truth, and it is the same string the log line
+                    -- and the player's chat line carry
                     local canOk, canRes = pcall(Evolution.canOffer)
-                    table.insert(out, string.format("canOffer pcallOk=%s result=%s", tostring(canOk), tostring(canRes)))
+                    table.insert(out, string.format("canOffer pcallOk=%s result=%s reason=%s",
+                        tostring(canOk), tostring(canRes),
+                        Diag.lastOfferReason or "(none - offered)"))
                 end)
                 if not okAll then table.insert(out, "CHAIN ERROR: " .. tostring(errAll)) end
                 for _, l in ipairs(out) do Log("[xoffer] " .. l) end
